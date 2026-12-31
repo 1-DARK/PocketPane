@@ -5,7 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
@@ -41,6 +43,13 @@ public final class ScreenService extends Service {
 
     private volatile MacClient.Session session;
     private MediaProjection projection;
+    private boolean watchingScreen;
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            MacClient.Session active = session;
+            if (active != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) active.finish(3);
+        }
+    };
     private VirtualDisplay display;
     private ImageReader reader;
     private HandlerThread captureThread;
@@ -96,6 +105,7 @@ public final class ScreenService extends Service {
             projection.registerCallback(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
+                    if (session != null) session.finish(3);
                     stopSelf();
                 }
 
@@ -108,6 +118,15 @@ public final class ScreenService extends Service {
             Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
             resizeCapture(bounds.width(), bounds.height());
             captureHandler.postDelayed(heartbeat, 3000);
+            if (session.allowControl) {
+                registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+                watchingScreen = true;
+                RemoteSession controls = new RemoteSession(this, session);
+                session.remote = controls;
+                if (!controls.live()) { stopSelf(); return START_NOT_STICKY; }
+                RemoteControl.attach(controls);
+                new Thread(controls::catalog, "PocketPane launcher").start();
+            }
         } catch (RuntimeException failure) {
             PendingShare request = pending;
             pending = null;
@@ -228,7 +247,8 @@ public final class ScreenService extends Service {
             new Intent(this, ScreenService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("PocketPane is sharing your screen")
+            .setContentTitle(pending != null && pending.session.allowControl
+                ? "PocketPane: screen sharing and Mac control active" : "PocketPane is sharing your screen")
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Stop sharing", stop).build())
             .build();
@@ -238,6 +258,7 @@ public final class ScreenService extends Service {
     public void onDestroy() {
         MacClient.Session active = session;
         session = null;
+        if (watchingScreen) unregisterReceiver(screenOff);
         if (active != null) {
             active.onClosed = null;
             active.finish(3);

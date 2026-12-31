@@ -3,9 +3,10 @@ package dev.pocketpane.phone;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -24,17 +25,40 @@ public final class MainActivity extends Activity {
     private TextView status;
     private LinearLayout layout, devices;
     private EditText code;
-    private Button approve, decline, scan, verify, cancel;
+    private Button approve, control, setup, decline, scan, verify, cancel, appearance;
+    private static final String[] THEMES = {"System", "Light", "Dark"};
+    private int themeChoice;
     private MacClient.Session requested;
     private String scannedQr;
+    private AppUpdates updates;
+
+    @Override protected void attachBaseContext(Context base) {
+        super.attachBaseContext(base);
+        themeChoice = base.getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
+        if (themeChoice == 1 || themeChoice == 2) {
+            Configuration override = new Configuration();
+            override.uiMode = themeChoice == 2 ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+            applyOverrideConfiguration(override);
+        } else themeChoice = 0;
+    }
+
+    private void chooseTheme() {
+        new AlertDialog.Builder(this).setTitle("Appearance")
+            .setSingleChoiceItems(THEMES, themeChoice, (dialog, choice) -> {
+                dialog.dismiss();
+                if (choice == themeChoice) return;
+                getSharedPreferences("appearance", MODE_PRIVATE).edit().putInt("theme", choice).apply();
+                recreate();
+            }).setNegativeButton("Cancel", null).show();
+    }
 
     @Override public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        requested = (MacClient.Session) getLastNonConfigurationInstance();
         ScrollView scroll = new ScrollView(this);
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(24), dp(54), dp(24), dp(36));
-        layout.setBackgroundColor(Color.rgb(247,244,252));
         scroll.setFillViewport(true);
         scroll.addView(layout);
         label("PocketPane", 31);
@@ -52,7 +76,21 @@ public final class MainActivity extends Activity {
             code.setText("");
         });
         cancel = button(layout, "Cancel pairing", v -> client.cancel());
-        approve = button(layout, "Share screen", v -> requestSharing());
+        approve = button(layout, "Share screen · view only", v -> requestSharing(false));
+        control = button(layout, "Share screen and allow control", v -> {
+            MacClient.Session request = client.current();
+            if (request == null) return;
+            new AlertDialog.Builder(this).setTitle("Allow Mac · " + request.pin.substring(0,8) + " to control this session?")
+                .setMessage("This Mac will see your entire screen and app list. It can open apps, tap, swipe and type as you. Only allow a Mac you trust. Stop sharing to end control.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, which) -> {
+                    if (client.current() == request && RemoteControl.available()) requestSharing(true);
+                }).show();
+        });
+        setup = button(layout, "Set up optional Mac controls", v -> new AlertDialog.Builder(this)
+            .setTitle("Enable PocketPane controls?")
+            .setMessage("In Accessibility settings, enable PocketPane controls to allow taps, swipes and typing from your Mac. You still choose whether to allow control for each share. View-only sharing needs no setup.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Open settings", (d, which) ->
+                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).show());
         decline = button(layout, "Decline", v -> {
             MacClient.Session session = client.current();
             if (session != null) session.finish(session.sharing ? 3 : 2);
@@ -65,13 +103,14 @@ public final class MainActivity extends Activity {
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         layout.addView(devices);
+        appearance = button(layout, "Appearance · " + THEMES[themeChoice], v -> chooseTheme());
+        updates = new AppUpdates(this, layout);
         setContentView(scroll);
     }
     private TextView label(String text, int size) {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextSize(size);
-        view.setTextColor(Color.rgb(33,24,45));
         view.setPadding(0, dp(16), 0, dp(14));
         layout.addView(view);
         return view;
@@ -87,12 +126,19 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() { super.onStart(); client.start(this, this::render); render(); }
     @Override protected void onResume() {
         super.onResume();
+        updates.onResume();
+        render();
         if (scannedQr != null) {
             client.pair(scannedQr);
             scannedQr = null;
         }
     }
-    @Override protected void onStop() { client.stop(); super.onStop(); }
+    @Override public Object onRetainNonConfigurationInstance() { return requested; }
+    @Override protected void onStop() {
+        // A theme change recreates this activity, not the paired connection.
+        if (!isChangingConfigurations()) client.stop();
+        super.onStop();
+    }
     private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), SCAN); }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
@@ -104,6 +150,8 @@ public final class MainActivity extends Activity {
         MacClient.Session session = client.current();
         boolean pending = session != null && !session.sharing;
         boolean idle = session == null && !client.pairing();
+        updates.setVisible(idle);
+        appearance.setVisibility(idle ? View.VISIBLE : View.GONE);
         scan.setVisibility(idle ? View.VISIBLE : View.GONE);
         code.setVisibility(client.needsCode() ? View.VISIBLE : View.GONE);
         verify.setVisibility(code.getVisibility());
@@ -111,11 +159,14 @@ public final class MainActivity extends Activity {
         cancel.setVisibility(client.pairing() ? View.VISIBLE : View.GONE);
         approve.setVisibility(pending ? View.VISIBLE : View.GONE);
         approve.setEnabled(requested == null);
+        control.setVisibility(pending && RemoteControl.available() ? View.VISIBLE : View.GONE);
+        control.setEnabled(requested == null);
+        setup.setVisibility((idle || pending) && !RemoteControl.available() ? View.VISIBLE : View.GONE);
         decline.setVisibility(session == null ? View.GONE : View.VISIBLE);
         decline.setText(pending ? "Decline" : "Stop sharing");
         status.setText(session == null ? client.status() : pending
             ? "Mac · " + session.pin.substring(0,8) + " wants to view your screen. Only approve a request you started."
-            : "Sharing with Mac · " + session.pin.substring(0,8));
+            : (session.allowControl ? "Sharing with control · " : "Sharing view only · ") + session.pin.substring(0,8));
         devices.removeAllViews();
         for (String pin : client.devices()) {
             String name = "Mac · " + pin.substring(0,8);
@@ -130,11 +181,15 @@ public final class MainActivity extends Activity {
             devices.addView(row);
         }
     }
-    private void requestSharing() {
+    private void requestSharing(boolean allowControl) {
         requested = client.current();
         if (requested == null || requested.sharing) { requested = null; return; }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
-        startActivityForResult(manager.createScreenCaptureIntent(), SHARE);
+        requested.allowControl = allowControl;
+        Intent consent = allowControl && android.os.Build.VERSION.SDK_INT >= 34
+            ? manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+            : manager.createScreenCaptureIntent();
+        startActivityForResult(consent, SHARE);
         render();
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {

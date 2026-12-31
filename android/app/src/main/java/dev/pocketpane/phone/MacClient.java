@@ -249,7 +249,15 @@ final class MacClient {
                 main.postDelayed(() -> { if (current == request && !request.sharing) request.finish(2); }, 90000);
                 try {
                     connection.setSoTimeout(0);
-                    input.read(); // EOF cancels approval or stops an active capture.
+                    // EOF still ends capture. A view-only session accepts no input.
+                    while (current == request) {
+                        int size = input.readInt();
+                        RemoteSession remote = request.remote;
+                        if (remote == null || size < 1 || size > 4096) throw new IOException();
+                        byte[] bytes = new byte[size];
+                        input.readFully(bytes);
+                        remote.receive(bytes);
+                    }
                 } finally { request.finish(0); }
                 return;
             }
@@ -266,11 +274,20 @@ final class MacClient {
         private final AtomicBoolean closed = new AtomicBoolean();
         final String pin;
         volatile boolean sharing;
+        volatile boolean allowControl;
+        volatile RemoteSession remote;
         volatile Runnable onClosed;
         Session(SSLSocket socket, DataOutputStream output, String pin) {
             this.socket = socket;
             this.output = output;
             this.pin = pin;
+        }
+        synchronized void metadata(int kind, byte[] data) throws IOException {
+            if (closed.get() || !sharing || remote == null) return;
+            output.writeByte(kind);
+            output.writeInt(data.length);
+            output.write(data);
+            output.flush();
         }
         synchronized void frame(byte[] jpeg) throws IOException {
             if (closed.get() || !sharing) return;
@@ -286,6 +303,9 @@ final class MacClient {
         }
         void finish(int status) {
             if (!closed.compareAndSet(false, true)) return;
+            RemoteSession controls = remote;
+            remote = null;
+            if (controls != null) main.post(() -> RemoteControl.detach(controls));
             if (status != 0) {
                 new Thread(() -> {
                     try {

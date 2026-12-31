@@ -2,6 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { MonitorSmartphone, QrCode, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import Workspace, { type Catalog } from './Workspace';
+import Updates from './Updates';
 import './styles.css';
 
 interface Device { id: string; name: string; online: boolean }
@@ -12,11 +14,15 @@ interface Status {
   message: string | null;
   discoveryWarning: boolean;
   frameId: number;
+  revision: number;
+  controlId: number | null;
+  catalog: Catalog | null;
   frame: string | null;
 }
 
 function App() {
   const [status, setStatus] = useState<Status>();
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,10 +35,14 @@ function App() {
     let stopped = false;
     let timer: number | undefined;
     let lastFrame = 0;
+    let lastRevision = 0;
     async function refresh() {
       try {
-        const next = await invoke<Status>('session_status', { lastFrame });
+        const next = await invoke<Status>('session_status', { lastFrame, lastRevision });
         if (stopped) return;
+        if (next.controlId === null) setCatalog(null);
+        else if (next.catalog) setCatalog(next.catalog);
+        lastRevision = next.revision;
         if (!next.active) setFrame(null);
         else if (next.frame) setFrame('data:image/jpeg;base64,' + next.frame);
         lastFrame = next.frameId;
@@ -55,7 +65,7 @@ function App() {
     finally { setBusy(false); }
   }
 
-  return <main className="app">
+  return <main className={active && frame ? 'app mirroring' : 'app'}>
     <header className="topbar">
       <div className="wordmark"><span className="brand-icon"><MonitorSmartphone size={19} /></span>PocketPane</div>
       {active || pairing
@@ -71,9 +81,11 @@ function App() {
     {error && <p className="notice" role="alert">{error} {isTauri() && <button className="button" onClick={() => retry(n => n + 1)}>Retry</button>}</p>}
     {status && <section className="device-panel">
       {active ? frame
-        ? <div className="screen"><img src={frame} alt="Live Android phone screen" /></div>
+        ? status.controlId !== null && catalog
+          ? <Workspace key={status.controlId} controlId={status.controlId} frame={frame} catalog={catalog} />
+          : <div className="screen"><img src={frame} alt="Live Android phone screen" /></div>
         : <div className="empty"><Smartphone className="empty-icon" /><h2>Approve on your phone</h2>
-            <p>Tap Share screen in PocketPane, then confirm Android’s screen-sharing prompt.</p></div>
+            <p>Choose Share screen and allow control on Android to launch apps and use your mouse and keyboard. Or choose view only. Confirm Android’s screen-sharing prompt.</p></div>
       : pairing ? <div className="empty">
           {pairing.otp ? <><h2>Verify on your phone</h2><p>Enter this code in PocketPane on Android. Don’t share it with anyone else.</p>
             <strong className="otp">{pairing.otp}</strong></>
@@ -99,6 +111,7 @@ function App() {
     </section>}
     {status?.message && <p role="status" className="notice">{status.message}</p>}
     {status?.discoveryWarning && <p className="notice">Bonjour unavailable. If the Mac’s address changes, pair again.</p>}
+    {isTauri() && <Updates hidden={!!active || !!pairing} />}
   </main>;
 }
 

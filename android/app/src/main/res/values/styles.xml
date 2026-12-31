@@ -1,0 +1,13 @@
+<resources>
+    <style name="PocketPane" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F4FC</item>
+        <item name="android:colorBackground">#F7F4FC</item>
+        <item name="android:colorButtonNormal">#E8E0F6</item>
+        <item name="android:colorAccent">#63409B</item>
+        <item name="android:statusBarColor">#F7F4FC</item>
+        <item name="android:navigationBarColor">#F7F4FC</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

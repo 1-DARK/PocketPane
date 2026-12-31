@@ -6,3 +6,9 @@ src-tauri/gen/
 .DS_Store
 
 android/build/
+*.keystore
+*.jks
+*.key
+*.p12
+.env
+/release/

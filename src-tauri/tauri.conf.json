@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PocketPane",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "identifier": "dev.pocketpane.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -21,6 +21,13 @@
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/1-DARK/PocketPane/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNCOTQ5RkRBNTVGOEZDQUYKUldTdi9QaFYycCtVTzkzVWdGRElaTnE0cVo1MGh2NEg5SyswdytBSStuKzlubFVNM1lneW52Zm4K",
+      "requireSignedVersion": true
     }
   },
   "bundle": {

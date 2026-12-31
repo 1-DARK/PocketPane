@@ -1,3 +1,4 @@
+use crate::controls;
 use crate::pairing::{self, Devices, Invitation};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rand::{rngs::OsRng, RngCore};
@@ -33,6 +34,23 @@ struct Session {
     discovery_warning: bool,
     frame_id: u32,
     frame: Option<String>,
+    controls: controls::Bridge,
+    updating: bool,
+}
+
+impl Connection {
+    pub fn begin_update(&self) -> Result<(), String> {
+        let mut session = self.0.lock().unwrap();
+        if session.updating || session.active.is_some() || session.invite.is_some() {
+            return Err("End pairing or mirroring before updating.".into());
+        }
+        session.updating = true;
+        Ok(())
+    }
+
+    pub fn end_update(&self) {
+        self.0.lock().unwrap().updating = false;
+    }
 }
 
 impl Session {
@@ -52,6 +70,7 @@ impl Session {
         if self.active.as_deref() == Some(id) {
             self.active = None;
             self.frame = None;
+            self.controls.clear();
         }
     }
 }
@@ -104,7 +123,7 @@ pub async fn listen(state: tauri::State<'_, Connection>) -> Result<(), String> {
 #[tauri::command]
 pub fn pair_phone(state: tauri::State<'_, Connection>) -> Result<(), String> {
     let mut s = state.0.lock().unwrap();
-    if s.pin.is_empty() || s.active.is_some() {
+    if s.pin.is_empty() || s.active.is_some() || s.updating {
         return Err("Not ready to pair.".into());
     }
     s.invite = Some(Invitation::new(&s.pin)?);
@@ -132,6 +151,9 @@ pub fn forget_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(
 #[tauri::command]
 pub fn connect_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(), String> {
     let mut s = state.0.lock().unwrap();
+    if s.updating {
+        return Err("An update is being installed.".into());
+    }
     if !s.online.contains_key(&id) {
         return Err("Open PocketPane on the paired phone.".into());
     }
@@ -175,10 +197,32 @@ pub struct SessionStatus {
     discovery_warning: bool,
     frame_id: u32,
     frame: Option<String>,
+    control_id: Option<u32>,
+    revision: u32,
+    catalog: Option<controls::Catalog>,
 }
 
 #[tauri::command]
-pub fn session_status(last_frame: u32, state: tauri::State<'_, Connection>) -> SessionStatus {
+pub fn phone_input(
+    control_id: u32,
+    command: controls::Command,
+    state: tauri::State<'_, Connection>,
+) -> Result<(), String> {
+    let mut s = state.0.lock().unwrap();
+    if s.active.is_none() || s.frame.is_none() {
+        return Err("Wait for screen sharing.".into());
+    }
+    s.controls.submit(control_id, command)?;
+    s.message = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn session_status(
+    last_frame: u32,
+    last_revision: u32,
+    state: tauri::State<'_, Connection>,
+) -> SessionStatus {
     let mut s = state.0.lock().unwrap();
     s.expire();
     SessionStatus {
@@ -203,6 +247,13 @@ pub fn session_status(last_frame: u32, state: tauri::State<'_, Connection>) -> S
                 .as_secs()
                 + 1,
         }),
+        control_id: s.controls.catalog.as_ref().map(|_| s.controls.generation),
+        revision: s.controls.revision,
+        catalog: if last_revision != s.controls.revision {
+            s.controls.catalog.clone()
+        } else {
+            None
+        },
         frame_id: s.frame_id,
         frame: if s.frame_id != last_frame {
             s.frame.clone()
@@ -348,9 +399,17 @@ async fn serve(
     let lost = "The phone disconnected.";
     send(stream, 2).await.map_err(|_| lost)?;
     loop {
-        if shared.lock().unwrap().active.as_deref() == Some(id) {
+        let commands = {
+            let mut s = shared.lock().unwrap();
+            (s.active.as_deref() == Some(id)).then(|| s.controls.open())
+        };
+        if let Some(commands) = commands {
             send(stream, 1).await.map_err(|_| lost)?;
-            return receive_frames(stream, shared, id).await;
+            let (mut reader, writer) = tokio::io::split(stream);
+            return tokio::select! {
+                result = receive_frames(&mut reader, shared, id) => result,
+                result = controls::forward(writer, commands) => result,
+            };
         }
         send(stream, 0).await.map_err(|_| lost)?;
         if !matches!(timeout(HANDSHAKE, stream.read_u8()).await, Ok(Ok(0))) {
@@ -389,6 +448,22 @@ async fn receive_frames(
             Ok(Ok(2)) => return Err("Screen sharing was declined on the phone.".into()),
             Ok(Ok(3)) => return Ok(()),
             Ok(Ok(4)) => (),
+            Ok(Ok(5)) => {
+                let catalog = controls::read_catalog(stream).await?;
+                let mut s = shared.lock().unwrap();
+                if s.active.as_deref() != Some(id) {
+                    return Ok(());
+                }
+                s.controls.install(catalog);
+            }
+            Ok(Ok(6)) => {
+                let bytes = controls::payload(stream, 512).await?;
+                let mut s = shared.lock().unwrap();
+                if s.active.as_deref() != Some(id) {
+                    return Ok(());
+                }
+                s.message = Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
             Err(_) if first => return Err("The approval request timed out.".into()),
             _ => return Err("The screen connection ended.".into()),
         }
@@ -485,6 +560,50 @@ mod tests {
         state.lock().unwrap().devices.remove(&id);
         let mut revoked = phone(state, &key, &[0; 32]).await;
         assert_eq!(revoked.read_u8().await.unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn commands_do_not_interrupt_video_and_disconnect_revokes_access() {
+        let shared = Shared::default();
+        shared.lock().unwrap().active = Some("phone".into());
+        let (mut server, mut phone) = tokio::io::duplex(1024);
+        let state = shared.clone();
+        let task = tokio::spawn(async move { serve(&mut server, &state, "phone").await });
+        assert_eq!(phone.read_u8().await.unwrap(), 2);
+        assert_eq!(phone.read_u8().await.unwrap(), 1);
+        let catalog = br#"{"apps":[{"id":"demo","name":"Demo","icon":""}],"typing":true}"#;
+        phone.write_u8(5).await.unwrap();
+        phone.write_u32(catalog.len() as u32).await.unwrap();
+        phone.write_all(catalog).await.unwrap();
+        // Disconnecting a read here would lose the beginning of this frame.
+        phone.write_all(&[1, 0, 0, 0, 4, 255, 216]).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            while shared.lock().unwrap().controls.catalog.is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let generation = {
+            let s = shared.lock().unwrap();
+            let generation = s.controls.generation;
+            s.controls
+                .submit(generation, controls::Command::Launch { id: "demo".into() })
+                .unwrap();
+            generation
+        };
+        let bytes = controls::payload(&mut phone, 4096).await.unwrap();
+        assert_eq!(bytes, br#"{"action":"launch","id":"demo"}"#);
+        phone.write_all(&[255, 217, 3]).await.unwrap();
+        task.await.unwrap().unwrap();
+        let mut s = shared.lock().unwrap();
+        assert_eq!(s.frame.as_deref(), Some("/9j/2Q=="));
+        s.disconnect("phone");
+        assert!(s.controls.catalog.is_none() && s.frame.is_none());
+        assert!(s
+            .controls
+            .submit(generation, controls::Command::Back)
+            .is_err());
     }
 
     #[tokio::test]

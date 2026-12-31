@@ -36,13 +36,18 @@ javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${s
 jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
 "$tools_dir/d8" --lib "$android_jar" --min-api 30 --output "$build_dir/dex" "$build_dir/classes.jar" "$zxing"
 
+"$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --version-code 3 --version-name 0.3.0 -o "$build_dir/resources.apk"
+  --version-code 6 --version-name 0.6.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"
 
-keystore="$build_dir/debug.keystore"
+keystore="${POCKETPANE_ANDROID_KEYSTORE:-$build_dir/debug.keystore}"
+if [[ ! -f "$keystore" && -n "${POCKETPANE_ANDROID_KEYSTORE:-}" ]]; then
+  echo "Missing signing keystore; refusing to create an incompatible update." >&2
+  exit 1
+fi
 if [[ ! -f "$keystore" ]]; then
   keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PocketPane Debug"

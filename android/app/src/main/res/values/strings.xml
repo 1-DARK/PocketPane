@@ -1,0 +1,3 @@
+<resources>
+    <string name="control_description">During a screen share you explicitly approve for control, your paired Mac can see launchable apps, open them, tap, swipe, navigate and enter text. Stop sharing to end control. View-only sessions do not allow control.</string>
+</resources>
