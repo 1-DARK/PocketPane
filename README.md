@@ -11,7 +11,16 @@ PocketPane is a two-app project for mirroring an Android phone’s screen to a M
 | **PocketPane for Android** | Android 11 or newer | Receives the connection request, asks for permission, and shares the phone screen. | [`android/build/PocketPane.apk`](#1-build-and-install-pocketpane-for-android) |
 | **PocketPane for Mac** | macOS | Connects to the phone and displays its screen in a desktop window. | [`src-tauri/target/release/bundle/macos/PocketPane.app`](#2-build-and-open-pocketpane-for-mac) |
 
-You need **both apps**. The `.apk` goes on the phone; the `.app` goes on the Mac. Build both on your Mac using the instructions below. The app files are local build outputs, not files checked into this repository.
+You need **both apps**. Download them from GitHub or build them from source using the instructions below.
+
+## Download and install
+
+Get both files from the [latest GitHub release](https://github.com/1-DARK/PocketPane/releases/latest). Because this repository is private, you’ll need to sign in with a GitHub account that has access.
+
+- **Android 11+:** Download `PocketPane.apk`, open it on your phone, and follow Android’s install prompts. This is a debug-signed APK.
+- **Apple Silicon Mac:** Download `PocketPane-macOS-arm64.zip`, unzip it, and move `PocketPane.app` to Applications. This is a native Apple Silicon build; it is ad-hoc signed and not notarized, so macOS may block it on first launch. If you trust the download, open **System Settings → Privacy & Security** and use **Open Anyway** if offered.
+
+Once both apps are installed, follow [Connect and share](#3-connect-and-share).
 
 ## 1. Build and install PocketPane for Android
 
