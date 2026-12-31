@@ -15,7 +15,7 @@ You need **both apps**. Download them from GitHub or build them from source usin
 
 ## Download and install
 
-Get both files from the [latest GitHub release](https://github.com/1-DARK/PocketPane/releases/latest). Because this repository is private, you’ll need to sign in with a GitHub account that has access.
+Get both files from the [latest GitHub release](https://github.com/1-DARK/PocketPane/releases/latest). No GitHub account is needed to download them.
 
 - **Android 11+:** Download `PocketPane.apk`, open it on your phone, and follow Android’s install prompts. This is a debug-signed APK.
 - **Apple Silicon Mac:** Download `PocketPane-macOS-arm64.zip`, unzip it, and move `PocketPane.app` to Applications. This is a native Apple Silicon build; it is ad-hoc signed and not notarized, so macOS may block it on first launch. If you trust the download, open **System Settings → Privacy & Security** and use **Open Anyway** if offered.
