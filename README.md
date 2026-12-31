@@ -2,13 +2,22 @@
 
 **Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
-[Build v0.3.0](#build-v030) · [Pair your devices](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Older downloads](#download-and-install)
+## Download and install
+
+**[PocketPane v0.3.0](https://github.com/1-DARK/PocketPane/releases/tag/v0.3.0)** · Update both apps. The older v0.1.0 apps cannot connect to v0.3.0.
+
+| Platform | Download | Install |
+| --- | --- | --- |
+| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.3.0/PocketPane.apk) | Open the debug-signed APK on your phone and follow the prompts. |
+| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.3.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
+
+If a direct download fails, select the file under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.3.0).
+
+[Pair your devices](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v030)
 
 ![PocketPane design preview: the Mac displays a six-digit code and Android shows Verify and pair](docs/pairing.svg)
 
 *Design preview with an example code. Your Mac generates a new code for each pairing.*
-
-> **Version guide:** The source on `main` is **v0.3.0** with QR pairing and saved devices. The published **v0.1.0** downloads use the original hotspot connection. The two versions cannot connect to each other. For QR pairing, build both apps from this source.
 
 ## Pair your devices
 
@@ -68,23 +77,12 @@ Allow **Local Network** access and incoming connections if macOS asks. For devel
 
 | Symptom | What to try |
 | --- | --- |
-| No **Pair new device** button | Check that both apps were built from v0.3.0. The older release does not support QR pairing. |
+| No **Pair new device** button | [Install v0.3.0](#download-and-install) on both devices. The older release does not support QR pairing. |
 | QR or verification code expired | Cancel pairing on both devices and generate a new QR code. Check camera permission on Android. |
 | Phone stays offline | Keep PocketPane open on Android and check the selected Mac. Guest networks may block devices from reaching each other. The Mac needs a reachable private IPv4 address and TCP port 47851. |
 | Mac address changed | If the network blocks multicast discovery, scan a new QR code to update the saved address. |
 | macOS blocks the connection | Check **System Settings → Privacy & Security → Local Network** and allow PocketPane if listed. |
 | Mac is waiting for approval | Accept both the PocketPane request and Android’s separate screen-sharing prompt. |
-
-## Download and install
-
-**Older release · v0.1.0 · hotspot only, no QR pairing**
-
-| Platform | Download | Install |
-| --- | --- | --- |
-| Android 11+ | [Android APK](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane.apk) | Open the debug-signed APK on the phone. |
-| Apple Silicon Mac | [Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is not notarized. |
-
-If a download fails, choose the file under **Assets** on the [v0.1.0 release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.1.0). For this version, join the phone’s hotspot on the Mac, open both apps, click **Connect to phone** on the Mac, and approve sharing on Android.
 
 ## Development
 
