@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>PocketPane connects to your Android phone over its hotspot to display the screen you choose to share.</string>
+  <string>PocketPane pairs with your Android phone over Wi-Fi or a hotspot to display the screen you choose to share.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_pocketpane._tcp</string></array>
 </dict>
 </plist>

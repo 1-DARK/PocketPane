@@ -1,97 +1,103 @@
 # PocketPane
 
-**Share your Android screen. View it on your Mac.**
+**Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
-PocketPane is a two-app project for mirroring an Android phone’s screen to a Mac over the phone’s Wi-Fi hotspot. The **Android app shares** the screen after you approve it; the **Mac app displays** it. No account or cloud relay is required.
+[Build v0.3.0](#build-v030) · [Pair your devices](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Older downloads](#download-and-install)
 
-## Which app goes where?
+![PocketPane design preview: the Mac displays a six-digit code and Android shows Verify and pair](docs/pairing.svg)
 
-| App | Install on | What it does | Build output |
-| --- | --- | --- | --- |
-| **PocketPane for Android** | Android 11 or newer | Receives the connection request, asks for permission, and shares the phone screen. | [`android/build/PocketPane.apk`](#1-build-and-install-pocketpane-for-android) |
-| **PocketPane for Mac** | macOS | Connects to the phone and displays its screen in a desktop window. | [`src-tauri/target/release/bundle/macos/PocketPane.app`](#2-build-and-open-pocketpane-for-mac) |
+*Design preview with an example code. Your Mac generates a new code for each pairing.*
 
-You need **both apps**. Download them from GitHub or build them from source using the instructions below.
+> **Version guide:** The source on `main` is **v0.3.0** with QR pairing and saved devices. The published **v0.1.0** downloads use the original hotspot connection. The two versions cannot connect to each other. For QR pairing, build both apps from this source.
 
-## Download and install
+## Pair your devices
 
-Download PocketPane **v0.1.0** below. No GitHub account is needed. If a direct download doesn’t start, open the [v0.1.0 release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.1.0) in your browser and choose the file under **Assets**.
+Connect both devices to the same private Wi-Fi network, or join one device’s hotspot from the other. Open PocketPane on both devices.
 
-| Platform | Download | Install |
+| Step | On your Mac | On your Android phone |
 | --- | --- | --- |
-| **Android 11+** | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane.apk) | Open `PocketPane.apk` on your phone and follow the prompts. This is a debug-signed APK. |
-| **Apple Silicon Mac (M-series)** | [Download Mac app](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane-macOS-arm64.zip) | Unzip the download and move `PocketPane.app` to Applications. |
+| 1. Scan | Click **Pair new device**. The QR code is valid for two minutes. | Tap **Scan QR code**, allow camera access, and scan the code on your Mac. |
+| 2. Verify | A six-digit code replaces the QR code. | Enter the code and tap **Verify and pair**. You have 60 seconds and three attempts. |
+| 3. Mirror | In **My devices**, click **Start mirroring** beside your online phone. | Tap **Share screen**, then confirm Android’s system prompt. |
+| 4. Stop | Click **Disconnect**. | Alternatively, tap **Stop sharing** or use Android’s screen-sharing controls. |
 
-The Mac app is not notarized. If macOS blocks it on first launch and you trust the download, go to **System Settings → Privacy & Security** and choose **Open Anyway** if offered.
+### My devices
 
-Once both apps are installed, follow [Connect and share](#3-connect-and-share).
+![Design preview of My devices on macOS: an online phone is ready to mirror and an offline phone remains saved](docs/my-devices.svg)
 
-## 1. Build and install PocketPane for Android
+The next time you open both apps, Android looks for the last selected Mac using Bonjour/mDNS and its saved address. If you paired more than one Mac, select the one you want under **My devices** on Android.
 
-On your Mac, install a JDK and the Android SDK with **Android Platform 36** and **Build Tools 36.0.0**. Point `ANDROID_HOME` to your SDK, then run this from the repository root:
+**Reconnecting does not start screen capture.** Select **Start mirroring** on the Mac and approve sharing on Android each time. To remove a pairing from both lists, choose **Forget** on each device.
+
+## Build v0.3.0
+
+Build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
+
+### Android 11+ · screen sender
+
+Install a JDK, Android SDK Platform 36, and Build Tools 36.0.0. Set `ANDROID_HOME` to your SDK directory.
 
 ```sh
 ./android/build-apk.sh
 ```
 
-1. Transfer `android/build/PocketPane.apk` to your Android phone.
-2. Open the APK on the phone and complete installation. If Android asks to allow installs from that source, enable it only for the app you’re using to open the APK.
-3. Launch **PocketPane** on the phone and leave it open.
+Transfer **`android/build/PocketPane.apk`** to your phone and open it to install. If USB debugging is configured, you can instead run `adb install -r android/build/PocketPane.apk`. Android requires the same signing key to upgrade an existing installation.
 
-The script produces a debug-signed APK. If USB debugging is already configured, you can install it with `adb install android/build/PocketPane.apk` instead.
+The script creates a debug-signed APK and verifies the SHA-256 digest of [ZXing Core 3.5.3](https://github.com/zxing/zxing), the library used to scan QR codes locally.
 
-## 2. Build and open PocketPane for Mac
+### macOS · screen viewer
 
-Install Node.js with npm, Rust with Cargo, and Apple’s Command Line Tools (`xcode-select --install`). From the repository root, run:
+Install Node.js with npm, Rust with Cargo, and Apple’s Command Line Tools (`xcode-select --install`).
 
 ```sh
 npm ci
 npm run tauri -- build
-```
-
-Open `src-tauri/target/release/bundle/macos/PocketPane.app` in Finder, or run:
-
-```sh
 open src-tauri/target/release/bundle/macos/PocketPane.app
 ```
 
-If macOS asks for **Local Network** access, allow it so PocketPane can reach the phone. For development, run `npm run tauri -- dev` after `npm ci`. The desktop connection works in the Tauri app, not in a regular browser.
+Allow **Local Network** access and incoming connections if macOS asks. For development, use `npm run tauri -- dev` after `npm ci`. The connection requires the Tauri desktop window, not a regular browser.
 
-## 3. Connect and share
+## Privacy and limits
 
-1. **Android:** Turn on the phone’s personal hotspot and open PocketPane.
-2. **Mac:** Join that hotspot in Wi-Fi settings. Open PocketPane and click **Connect to phone**.
-3. **Android:** Review the incoming request, tap **Share screen**, then confirm Android’s system screen-sharing prompt.
-4. **Mac:** The phone screen appears in the PocketPane window. To end the session, click **Disconnect** on the Mac or **Stop sharing** on Android. You can also stop from Android’s system screen-sharing controls.
-
-If automatic discovery fails, select **Enter phone address manually** in the Mac app and enter the hotspot address displayed in the Android app.
-
-## What it does today
-
-- **View-only mirroring.** You can see the Android screen on your Mac, but the Mac’s mouse and keyboard do not control the phone.
-- **Local streaming.** Android’s MediaProjection API captures the screen. The Android app sends JPEG frames over TLS, the Rust/Tauri backend receives them, and the React UI displays the latest frame. PocketPane does not save frames to disk.
-- **Phone-side consent.** Each connection requires approval on the phone. Use a private hotspot you control: TLS encrypts the stream, but the Mac accepts the phone’s self-signed certificate without independently verifying the phone’s identity. Approve only requests you initiated.
+- **View only.** The Mac displays the phone screen. It does not control the phone or stream audio.
+- **Local video.** Android MediaProjection captures the screen. PocketPane sends JPEG frames over TLS and keeps the latest preview in memory without saving frames to disk.
+- **Device identity.** The single-use QR contains local addresses, a temporary invitation and the Mac’s TLS certificate fingerprint. The phone pins that certificate and signs a fresh challenge using Android Keystore. The Mac stores its identity and trusted phone fingerprints in Keychain.
+- **Consent.** Scan only your own Mac’s QR code and approve only requests you started. The camera is used for pairing, not screen capture.
 
 ## Troubleshooting
 
-| Problem | What to check |
+| Symptom | What to try |
 | --- | --- |
-| The Mac can’t find the phone | Confirm that the Mac joined the phone’s hotspot and that PocketPane is open on Android. Try the phone address manually. |
-| macOS blocks the connection | Check **System Settings → Privacy & Security → Local Network** and allow PocketPane if it’s listed. |
-| The Mac is waiting for approval | Check the PocketPane request on the phone and accept Android’s separate screen-sharing prompt. |
+| No **Pair new device** button | Check that both apps were built from v0.3.0. The older release does not support QR pairing. |
+| QR or verification code expired | Cancel pairing on both devices and generate a new QR code. Check camera permission on Android. |
+| Phone stays offline | Keep PocketPane open on Android and check the selected Mac. Guest networks may block devices from reaching each other. The Mac needs a reachable private IPv4 address and TCP port 47851. |
+| Mac address changed | If the network blocks multicast discovery, scan a new QR code to update the saved address. |
+| macOS blocks the connection | Check **System Settings → Privacy & Security → Local Network** and allow PocketPane if listed. |
+| Mac is waiting for approval | Accept both the PocketPane request and Android’s separate screen-sharing prompt. |
 
-## Project layout
+## Download and install
 
-| Path | Purpose |
+**Older release · v0.1.0 · hotspot only, no QR pairing**
+
+| Platform | Download | Install |
+| --- | --- | --- |
+| Android 11+ | [Android APK](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane.apk) | Open the debug-signed APK on the phone. |
+| Apple Silicon Mac | [Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.1.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is not notarized. |
+
+If a download fails, choose the file under **Assets** on the [v0.1.0 release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.1.0). For this version, join the phone’s hotspot on the Mac, open both apps, click **Connect to phone** on the Mac, and approve sharing on Android.
+
+## Development
+
+| Source | Responsibility |
 | --- | --- |
-| [`android/app/src/main/java/dev/pocketpane/phone/`](android/app/src/main/java/dev/pocketpane/phone/) | Android app: approval, capture, and streaming. |
-| [`src-tauri/`](src-tauri/) | Mac app backend: hotspot discovery, session handling, and frame reception. |
-| [`src/`](src/) | Mac app interface built with React and TypeScript. |
-
-### Development checks
+| [Android app](android/app/src/main/java/dev/pocketpane/phone/) | Java UI, QR scanning, Mac discovery, screen capture and streaming |
+| [Mac backend](src-tauri/src/) | Rust/Tauri, pairing, device trust, TLS and frame reception |
+| [Mac interface](src/) | React and TypeScript pairing, device list and live preview |
 
 ```sh
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ./android/build-apk.sh
 ```
+
+The automated tests simulate pairing, reconnection, revocation and frame handling. Camera scanning and end-to-end mirroring still need validation on a physical Android phone and Mac.

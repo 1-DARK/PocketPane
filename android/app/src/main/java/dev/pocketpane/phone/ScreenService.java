@@ -39,7 +39,7 @@ public final class ScreenService extends Service {
     private static final AtomicLong NEXT_REQUEST = new AtomicLong();
     private static PendingShare pending;
 
-    private volatile HotspotServer.Session session;
+    private volatile MacClient.Session session;
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
@@ -49,7 +49,7 @@ public final class ScreenService extends Service {
     private int captureWidth;
     private int captureHeight;
 
-    static void start(Context context, HotspotServer.Session session, int resultCode, Intent data) {
+    static void start(Context context, MacClient.Session session, int resultCode, Intent data) {
         long id = NEXT_REQUEST.incrementAndGet();
         pending = new PendingShare(id, session, resultCode, data);
         session.sharing = true;
@@ -76,7 +76,7 @@ public final class ScreenService extends Service {
             PendingShare request = pending;
             pending = null;
             if (intent == null || request == null || intent.getLongExtra("share", -1) != request.id
-                    || request.session != HotspotServer.INSTANCE.current()) {
+                    || request.session != MacClient.INSTANCE.current()) {
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -103,7 +103,7 @@ public final class ScreenService extends Service {
                 public void onCapturedContentResize(int width, int height) {
                     if (display != null) resizeCapture(width, height);
                 }
-            }, HotspotServer.INSTANCE.main);
+            }, MacClient.INSTANCE.main);
 
             Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
             resizeCapture(bounds.width(), bounds.height());
@@ -151,7 +151,7 @@ public final class ScreenService extends Service {
     }
 
     private void sendFrame(ImageReader source) {
-        HotspotServer.Session active = session;
+        MacClient.Session active = session;
         if (active == null) return;
         byte[] frame;
         try (Image image = source.acquireLatestImage()) {
@@ -207,7 +207,7 @@ public final class ScreenService extends Service {
     private final Runnable heartbeat = new Runnable() {
         @Override
         public void run() {
-            HotspotServer.Session active = session;
+            MacClient.Session active = session;
             if (active == null) return;
             try {
                 if (SystemClock.elapsedRealtime() - lastFrameTime >= 3000) active.heartbeat();
@@ -236,7 +236,7 @@ public final class ScreenService extends Service {
 
     @Override
     public void onDestroy() {
-        HotspotServer.Session active = session;
+        MacClient.Session active = session;
         session = null;
         if (active != null) {
             active.onClosed = null;
@@ -257,11 +257,11 @@ public final class ScreenService extends Service {
 
     private static final class PendingShare {
         final long id;
-        final HotspotServer.Session session;
+        final MacClient.Session session;
         final int resultCode;
         final Intent data;
 
-        PendingShare(long id, HotspotServer.Session session, int resultCode, Intent data) {
+        PendingShare(long id, MacClient.Session session, int resultCode, Intent data) {
             this.id = id;
             this.session = session;
             this.resultCode = resultCode;

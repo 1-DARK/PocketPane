@@ -22,14 +22,22 @@ if [[ ! -f "$android_jar" || ! -x "$tools_dir/aapt2" ]]; then
   exit 1
 fi
 
+zxing="$build_dir/core-3.5.3.jar"
+mkdir -p "$build_dir"
+if [[ ! -f "$zxing" ]]; then
+  curl -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$zxing.tmp"
+  mv "$zxing.tmp" "$zxing"
+fi
+printf '%s  %s\n' 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82 "$zxing" | shasum -a 256 -c -
+rm -rf "$build_dir/classes" "$build_dir/dex"
 mkdir -p "$build_dir/classes" "$build_dir/dex"
 sources=("$src_dir"/java/dev/pocketpane/phone/*.java)
-javac --release 11 -classpath "$android_jar" -d "$build_dir/classes" "${sources[@]}"
+javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${sources[@]}"
 jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
-"$tools_dir/d8" --lib "$android_jar" --min-api 30 --output "$build_dir/dex" "$build_dir/classes.jar"
+"$tools_dir/d8" --lib "$android_jar" --min-api 30 --output "$build_dir/dex" "$build_dir/classes.jar" "$zxing"
 
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --version-code 1 --version-name 0.1.0 -o "$build_dir/resources.apk"
+  --version-code 3 --version-name 0.3.0 -o "$build_dir/resources.apk"
 cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"

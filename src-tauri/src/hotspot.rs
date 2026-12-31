@@ -1,371 +1,508 @@
-use std::{
-    net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-
+use crate::pairing::{self, Devices, Invitation};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rustls::{
-    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider},
-    pki_types::{CertificateDer, ServerName, UnixTime},
-    ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme,
-};
+use rand::{rngs::OsRng, RngCore};
 use serde::Serialize;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
-    task::JoinHandle,
-    time::{timeout, Instant},
+use std::{
+    collections::HashMap,
+    io,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
-use tokio_rustls::TlsConnector;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpListener,
+    sync::{oneshot, Semaphore},
+    time::{sleep, timeout},
+};
 
-const PORT: u16 = 47851;
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Clone, Copy, Default, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Phase {
-    #[default]
-    Idle,
-    Connecting,
-    AwaitingApproval,
-    Sharing,
-    Ended,
-}
+const HANDSHAKE: Duration = Duration::from_secs(8);
+type Shared = Arc<Mutex<Session>>;
+#[derive(Default)]
+pub struct Connection(Shared);
 
 #[derive(Default)]
 struct Session {
-    generation: u64,
-    phase: Phase,
+    pin: String,
+    devices: Devices,
+    invite: Option<Invitation>,
+    online: HashMap<String, oneshot::Sender<()>>,
+    active: Option<String>,
     message: Option<String>,
+    discovery_warning: bool,
     frame_id: u32,
     frame: Option<String>,
-    worker: Option<JoinHandle<()>>,
 }
 
-#[derive(Default)]
-pub struct Connection(Arc<Mutex<Session>>);
+impl Session {
+    fn expire(&mut self) {
+        if self
+            .invite
+            .as_ref()
+            .is_some_and(|i| i.expires <= Instant::now())
+        {
+            self.invite = None;
+            self.message = Some("Pairing expired. Generate a new QR code.".into());
+        }
+    }
+    fn disconnect(&mut self, id: &str) {
+        // Dropping the sender cancels the socket task, including pending approval.
+        self.online.remove(id);
+        if self.active.as_deref() == Some(id) {
+            self.active = None;
+            self.frame = None;
+        }
+    }
+}
 
+#[tauri::command]
+pub async fn listen(state: tauri::State<'_, Connection>) -> Result<(), String> {
+    let shared = state.0.clone();
+    if !shared.lock().unwrap().pin.is_empty() {
+        return Ok(());
+    }
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, pairing::PORT))
+        .await
+        .map_err(|_| "Could not listen on port 47851. Close other PocketPane windows and retry.")?;
+    let (tls, pin, devices) = tokio::task::spawn_blocking(pairing::identity)
+        .await
+        .map_err(|_| "Keychain unavailable.")??;
+    let discovery = pairing::advertise(&pin).ok();
+    {
+        let mut s = shared.lock().unwrap();
+        s.devices = devices;
+        s.pin = pin;
+        s.discovery_warning = discovery.is_none();
+    }
+    tokio::spawn(async move {
+        let _discovery = discovery;
+        let limit = Arc::new(Semaphore::new(16));
+        loop {
+            let Ok((tcp, peer)) = listener.accept().await else {
+                sleep(Duration::from_secs(1)).await;
+                continue;
+            };
+            if !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private()) {
+                continue;
+            }
+            let Ok(permit) = limit.clone().try_acquire_owned() else {
+                continue;
+            };
+            let (tls, shared) = (tls.clone(), shared.clone());
+            tokio::spawn(async move {
+                let _permit = permit;
+                if let Ok(Ok(mut stream)) = timeout(HANDSHAKE, tls.accept(tcp)).await {
+                    let _ = handle(&mut stream, &shared, pairing::save_devices).await;
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pair_phone(state: tauri::State<'_, Connection>) -> Result<(), String> {
+    let mut s = state.0.lock().unwrap();
+    if s.pin.is_empty() || s.active.is_some() {
+        return Err("Not ready to pair.".into());
+    }
+    s.invite = Some(Invitation::new(&s.pin)?);
+    s.message = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_pairing(state: tauri::State<'_, Connection>) {
+    state.0.lock().unwrap().invite = None;
+}
+
+#[tauri::command]
+pub fn forget_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(), String> {
+    let mut s = state.0.lock().unwrap();
+    let mut devices = s.devices.clone();
+    devices.remove(&id);
+    pairing::save_devices(&devices)?;
+    s.devices = devices;
+    s.disconnect(&id);
+    s.message = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn connect_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(), String> {
+    let mut s = state.0.lock().unwrap();
+    if !s.online.contains_key(&id) {
+        return Err("Open PocketPane on the paired phone.".into());
+    }
+    if s.active.is_some() {
+        return Err("Disconnect the current phone first.".into());
+    }
+    s.invite = None;
+    s.active = Some(id);
+    s.message = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn disconnect_phone(state: tauri::State<'_, Connection>) {
+    let mut s = state.0.lock().unwrap();
+    if let Some(id) = s.active.clone() {
+        s.disconnect(&id);
+    }
+    s.message = None;
+}
+
+#[derive(Serialize)]
+struct Device {
+    id: String,
+    name: String,
+    online: bool,
+}
+#[derive(Serialize)]
+struct Pairing {
+    qr: Option<String>,
+    otp: Option<String>,
+    seconds: u64,
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStatus {
-    phase: Phase,
+    devices: Vec<Device>,
+    active: Option<String>,
+    pairing: Option<Pairing>,
     message: Option<String>,
+    discovery_warning: bool,
     frame_id: u32,
     frame: Option<String>,
 }
 
 #[tauri::command]
-pub async fn connect_phone(
-    address: Option<String>,
-    state: tauri::State<'_, Connection>,
-) -> Result<(), String> {
-    let address = match address
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => private_address(value)?,
-        None => discover_gateway().await?,
-    };
-    let shared = Arc::clone(&state.0);
-    let mut session = shared.lock().map_err(|_| "Connection unavailable.")?;
-    reset(&mut session);
-    let generation = session.generation;
-    session.phase = Phase::Connecting;
-    let worker_state = Arc::clone(&shared);
-    session.worker = Some(tokio::spawn(async move {
-        let result = receive_screen(address, &worker_state, generation).await;
-        update(&worker_state, generation, |session| {
-            session.phase = Phase::Ended;
-            session.frame = None;
-            session.message = Some(
-                result
-                    .err()
-                    .unwrap_or_else(|| "Screen sharing ended.".into()),
-            );
-        });
-    }));
-    Ok(())
-}
-
-#[tauri::command]
-pub fn session_status(
-    last_frame: u32,
-    state: tauri::State<'_, Connection>,
-) -> Result<SessionStatus, String> {
-    let session = state.0.lock().map_err(|_| "Connection unavailable.")?;
-    Ok(SessionStatus {
-        phase: session.phase,
-        message: session.message.clone(),
-        frame_id: session.frame_id,
-        frame: if session.frame_id != last_frame {
-            session.frame.clone()
+pub fn session_status(last_frame: u32, state: tauri::State<'_, Connection>) -> SessionStatus {
+    let mut s = state.0.lock().unwrap();
+    s.expire();
+    SessionStatus {
+        devices: s
+            .devices
+            .iter()
+            .map(|(id, name)| Device {
+                id: id.clone(),
+                name: name.clone(),
+                online: s.online.contains_key(id),
+            })
+            .collect(),
+        active: s.active.clone(),
+        message: s.message.clone(),
+        discovery_warning: s.discovery_warning,
+        pairing: s.invite.as_ref().map(|i| Pairing {
+            qr: i.otp.is_none().then(|| i.qr.clone()),
+            otp: i.otp.clone(),
+            seconds: i
+                .expires
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                + 1,
+        }),
+        frame_id: s.frame_id,
+        frame: if s.frame_id != last_frame {
+            s.frame.clone()
         } else {
             None
         },
-    })
+    }
 }
 
-#[tauri::command]
-pub fn disconnect_phone(state: tauri::State<'_, Connection>) -> Result<(), String> {
-    let mut session = state.0.lock().map_err(|_| "Connection unavailable.")?;
-    reset(&mut session);
-    session.phase = Phase::Idle;
+// PP3 hello: magic, 32-byte ASCII invitation (zeroes for reconnect), raw
+// P-256 public key, length-prefixed model. Proof is DER ECDSA over a fresh nonce.
+async fn hello(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+) -> io::Result<([u8; 32], String, String)> {
+    let mut magic = [0; 4];
+    stream.read_exact(&mut magic).await?;
+    if &magic != b"PPC3" {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut token = [0; 32];
+    stream.read_exact(&mut token).await?;
+    let mut key = [0; 65];
+    stream.read_exact(&mut key).await?;
+    let mut name = vec![0; stream.read_u8().await? as usize];
+    stream.read_exact(&mut name).await?;
+    let mut nonce = [0; 32];
+    OsRng.fill_bytes(&mut nonce);
+    stream.write_all(&nonce).await?;
+    stream.flush().await?;
+    let mut proof = vec![0; stream.read_u8().await? as usize];
+    stream.read_exact(&mut proof).await?;
+    if !pairing::verify(&key, &nonce, &proof) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let name: String = String::from_utf8_lossy(&name)
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
+        .take(48)
+        .collect();
+    Ok((token, pairing::fingerprint(&key), name))
+}
+
+async fn send(stream: &mut (impl AsyncWrite + Unpin), byte: u8) -> io::Result<()> {
+    timeout(HANDSHAKE, async {
+        stream.write_u8(byte).await?;
+        stream.flush().await
+    })
+    .await?
+}
+
+async fn handle(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    shared: &Shared,
+    save: fn(&Devices) -> Result<(), String>,
+) -> io::Result<()> {
+    let (token, id, name) = timeout(HANDSHAKE, hello(stream)).await??;
+    if token != [0; 32] {
+        let claimed = shared
+            .lock()
+            .unwrap()
+            .invite
+            .as_mut()
+            .is_some_and(|i| i.claim(&token));
+        if !claimed {
+            return send(stream, 3).await;
+        }
+        loop {
+            send(stream, 1).await?;
+            let mut code = [0; 6];
+            timeout(Duration::from_secs(61), stream.read_exact(&mut code)).await??;
+            let result = {
+                let mut s = shared.lock().unwrap();
+                let Some(i) = s.invite.as_mut().filter(|i| i.token.as_bytes() == token) else {
+                    return Ok(());
+                };
+                if i.check(&code) {
+                    s.invite = None;
+                    let mut devices = s.devices.clone();
+                    devices.insert(id.clone(), name.clone());
+                    if let Err(error) = save(&devices) {
+                        s.message = Some(error);
+                        return Ok(());
+                    }
+                    s.devices = devices;
+                    s.message = Some("Phone paired. Select Start mirroring when ready.".into());
+                    true
+                } else if i.expires <= Instant::now() {
+                    s.invite = None;
+                    s.message = Some("Code expired or too many attempts. Pair again.".into());
+                    return Ok(());
+                } else {
+                    false
+                }
+            };
+            if result {
+                break;
+            }
+        }
+    }
+    let (sender, mut cancelled) = oneshot::channel();
+    let rejection = {
+        let mut s = shared.lock().unwrap();
+        if !s.devices.contains_key(&id) {
+            Some(3)
+        } else if s.online.contains_key(&id) {
+            Some(4) // The preceding socket may still be timing out.
+        } else {
+            s.online.insert(id.clone(), sender);
+            None
+        }
+    };
+    if let Some(reason) = rejection {
+        return send(stream, reason).await;
+    }
+    let outcome = tokio::select! {
+        _ = &mut cancelled => return Ok(()),
+        result = serve(stream, shared, &id) => result,
+    };
+    let mut s = shared.lock().unwrap();
+    // A cancelled worker must not remove a newer connection for this phone.
+    if matches!(
+        cancelled.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ) {
+        return Ok(());
+    }
+    if s.active.as_deref() == Some(&id) {
+        s.message = Some(
+            outcome
+                .err()
+                .unwrap_or_else(|| "Screen sharing ended.".into()),
+        );
+    }
+    s.disconnect(&id);
     Ok(())
 }
 
-fn reset(session: &mut Session) {
-    if let Some(worker) = session.worker.take() {
-        worker.abort();
-    }
-    session.generation = session.generation.wrapping_add(1);
-    session.message = None;
-    session.frame = None;
-}
-
-fn update(state: &Mutex<Session>, generation: u64, action: impl FnOnce(&mut Session)) {
-    if let Ok(mut session) = state.lock() {
-        if session.generation == generation {
-            action(&mut session);
-        }
-    }
-}
-
-async fn discover_gateway() -> Result<Ipv4Addr, String> {
-    let output = timeout(
-        Duration::from_secs(3),
-        tokio::process::Command::new("/sbin/route")
-            .args(["-n", "get", "-inet", "default"])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await;
-    if let Ok(Ok(output)) = output {
-        if output.status.success() {
-            if let Some(address) = gateway_from_route(&String::from_utf8_lossy(&output.stdout)) {
-                return Ok(address);
-            }
-        }
-    }
-    Err("Couldn't find the hotspot address. Join the phone's hotspot or enter the address shown in the Android app.".into())
-}
-
-fn gateway_from_route(route: &str) -> Option<Ipv4Addr> {
-    route.lines().find_map(|line| {
-        let value = line.trim().strip_prefix("gateway:")?;
-        private_address(value.trim()).ok()
-    })
-}
-
-fn private_address(value: &str) -> Result<Ipv4Addr, String> {
-    value
-        .parse::<Ipv4Addr>()
-        .ok()
-        .filter(Ipv4Addr::is_private)
-        .ok_or_else(|| "Enter the private IPv4 address shown in the Android app.".into())
-}
-
-async fn receive_screen(
-    address: Ipv4Addr,
-    state: &Mutex<Session>,
-    generation: u64,
+async fn serve(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    shared: &Shared,
+    id: &str,
 ) -> Result<(), String> {
-    let mut stream = timeout(Duration::from_secs(5), open_session(address))
-        .await
-        .map_err(|_| {
-            "Couldn't reach the phone. Join its hotspot and open PocketPane on Android."
-        })??;
-
-    receive_frames(&mut stream, state, generation).await
+    let lost = "The phone disconnected.";
+    send(stream, 2).await.map_err(|_| lost)?;
+    loop {
+        if shared.lock().unwrap().active.as_deref() == Some(id) {
+            send(stream, 1).await.map_err(|_| lost)?;
+            return receive_frames(stream, shared, id).await;
+        }
+        send(stream, 0).await.map_err(|_| lost)?;
+        if !matches!(timeout(HANDSHAKE, stream.read_u8()).await, Ok(Ok(0))) {
+            return Err(lost.into());
+        }
+        sleep(Duration::from_millis(850)).await;
+    }
 }
 
 async fn receive_frames(
-    stream: &mut (impl AsyncReadExt + Unpin),
-    state: &Mutex<Session>,
-    generation: u64,
+    stream: &mut (impl AsyncRead + Unpin),
+    shared: &Shared,
+    id: &str,
 ) -> Result<(), String> {
-    update(state, generation, |session| {
-        session.phase = Phase::AwaitingApproval
-    });
-    let mut first_frame = true;
-    let approval_deadline = Instant::now() + Duration::from_secs(90);
+    let mut first = true;
+    let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let deadline = if first_frame {
-            approval_deadline.saturating_duration_since(Instant::now())
+        let limit = if first {
+            deadline.saturating_duration_since(Instant::now())
         } else {
             Duration::from_secs(15)
         };
-        let kind = match timeout(deadline, stream.read_u8()).await {
-            Ok(Ok(kind)) => kind,
-            Ok(Err(_)) if !first_frame => return Ok(()),
-            Ok(Err(_)) => return Err("The phone closed the request.".into()),
-            Err(_) if first_frame => return Err("The approval request timed out.".into()),
-            Err(_) => return Err("The phone stopped sending screen updates.".into()),
-        };
-        match kind {
-            1 => {
+        match timeout(limit, stream.read_u8()).await {
+            Ok(Ok(1)) => {
                 let frame = timeout(Duration::from_secs(5), read_frame(stream))
                     .await
-                    .map_err(|_| "The connection stalled while receiving a screen update.")??;
-                first_frame = false;
-                update(state, generation, |session| {
-                    session.phase = Phase::Sharing;
-                    session.frame_id = session.frame_id.wrapping_add(1);
-                    session.frame = Some(frame);
-                });
+                    .map_err(|_| "Screen update stalled.")??;
+                let mut s = shared.lock().unwrap();
+                if s.active.as_deref() != Some(id) {
+                    return Ok(());
+                }
+                s.frame_id = s.frame_id.wrapping_add(1);
+                s.frame = Some(frame);
+                first = false;
             }
-            2 => return Err("Screen sharing was declined on the phone.".into()),
-            3 => return Ok(()),
-            4 => {}
-            _ => return Err("This Android app version uses a different sharing protocol.".into()),
+            Ok(Ok(2)) => return Err("Screen sharing was declined on the phone.".into()),
+            Ok(Ok(3)) => return Ok(()),
+            Ok(Ok(4)) => (),
+            Err(_) if first => return Err("The approval request timed out.".into()),
+            _ => return Err("The screen connection ended.".into()),
         }
     }
 }
 
-async fn open_session(
-    address: Ipv4Addr,
-) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
-    let socket = SocketAddr::from((address, PORT));
-    let tcp = TcpStream::connect(socket).await.map_err(|_| {
-        "Couldn't reach PocketPane on the phone. Check the hotspot and open the Android app."
-    })?;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = ClientConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| "Couldn't configure the encrypted connection.")?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(HotspotCertificate(provider)))
-        .with_no_client_auth();
-    let mut stream = TlsConnector::from(Arc::new(config))
-        .connect(ServerName::IpAddress(address.into()), tcp)
-        .await
-        .map_err(|_| "Couldn't establish an encrypted connection with the phone.")?;
-    stream
-        .write_all(b"PPC1")
-        .await
-        .map_err(|_| "The phone closed the connection.")?;
-    let mut response = [0; 4];
-    stream
-        .read_exact(&mut response)
-        .await
-        .map_err(|_| "The phone is busy or PocketPane is closed.")?;
-    if &response != b"PPS1" {
-        return Err("The hotspot did not respond as a PocketPane device.".into());
-    }
-    Ok(stream)
-}
-
-async fn read_frame(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<String, String> {
+async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<String, String> {
     let size = reader
         .read_u32()
         .await
         .map_err(|_| "Screen sharing ended.")? as usize;
     if !(4..=MAX_FRAME_BYTES).contains(&size) {
-        return Err("The phone sent an invalid screen update.".into());
+        return Err("Invalid frame size.".into());
     }
     let mut jpeg = vec![0; size];
     reader
         .read_exact(&mut jpeg)
         .await
         .map_err(|_| "Screen sharing ended.")?;
-    if !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
-        return Err("The phone sent an invalid screen update.".into());
+    if !jpeg.starts_with(&[255, 216]) || !jpeg.ends_with(&[255, 217]) {
+        return Err("Invalid JPEG.".into());
     }
     Ok(STANDARD.encode(jpeg))
-}
-
-// The temporary hotspot connection has no pre-provisioned phone certificate.
-// TLS verifies possession of the presented key. The phone approves sharing
-// on this socket before transmitting any screen data.
-#[derive(Debug)]
-struct HotspotCertificate(Arc<CryptoProvider>);
-
-impl ServerCertVerifier for HotspotCertificate {
-    fn verify_server_cert(
-        &self,
-        _: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> Result<ServerCertVerified, TlsError> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        verify_tls12_signature(
-            message,
-            cert,
-            signature,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        verify_tls13_signature(
-            message,
-            cert,
-            signature,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring::{
+        rand::SystemRandom,
+        signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+    };
 
-    #[test]
-    fn finds_only_a_private_gateway() {
-        assert_eq!(
-            gateway_from_route("  gateway: 192.168.43.1\ninterface: en0\n"),
-            Some(Ipv4Addr::new(192, 168, 43, 1))
-        );
-        assert!(gateway_from_route("  gateway: 8.8.8.8\n").is_none());
-        assert!(private_address("127.0.0.1").is_err());
+    async fn phone(state: Shared, key: &EcdsaKeyPair, token: &[u8]) -> tokio::io::DuplexStream {
+        let (mut server, mut client) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            let _ = handle(&mut server, &state, |_| Ok(())).await;
+        });
+        client.write_all(b"PPC3").await.unwrap();
+        client.write_all(token).await.unwrap();
+        client.write_all(key.public_key().as_ref()).await.unwrap();
+        client.write_all(b"\x05Pixel").await.unwrap();
+        let mut nonce = [0; 32];
+        client.read_exact(&mut nonce).await.unwrap();
+        let proof = key.sign(&SystemRandom::new(), &nonce).unwrap();
+        client.write_u8(proof.as_ref().len() as u8).await.unwrap();
+        client.write_all(proof.as_ref()).await.unwrap();
+        client
     }
 
-    #[test]
-    fn accepts_framed_jpeg_and_rejects_oversized_frames() {
-        tauri::async_runtime::block_on(async {
-            let bytes = [0, 0, 0, 4, 255, 216, 255, 217];
-            assert_eq!(read_frame(&mut &bytes[..]).await.unwrap(), "/9j/2Q==");
-            let size = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes();
-            assert!(read_frame(&mut &size[..]).await.is_err());
-        });
+    #[tokio::test]
+    async fn pair_reconnect_and_revoke() {
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_ASN1_SIGNING;
+        let der = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, der.as_ref(), &rng).unwrap();
+        let id = pairing::fingerprint(key.public_key().as_ref());
+        let state = Shared::default();
+        let mut unknown = phone(state.clone(), &key, &[0; 32]).await;
+        assert_eq!(unknown.read_u8().await.unwrap(), 3);
+        let invitation =
+            Invitation::with_addresses(&"a".repeat(64), &["192.168.1.2".into()]).unwrap();
+        let token = invitation.token.clone();
+        state.lock().unwrap().invite = Some(invitation);
+        let mut client = phone(state.clone(), &key, token.as_bytes()).await;
+        assert_eq!(client.read_u8().await.unwrap(), 1);
+        let code = state
+            .lock()
+            .unwrap()
+            .invite
+            .as_ref()
+            .unwrap()
+            .otp
+            .clone()
+            .unwrap();
+        client.write_all(b"xxxxxx").await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), 1);
+        assert!(state.lock().unwrap().devices.is_empty());
+        client.write_all(code.as_bytes()).await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), 2);
+        assert_eq!(state.lock().unwrap().devices[&id], "Pixel");
+        state.lock().unwrap().disconnect(&id);
+        let mut replay = phone(state.clone(), &key, token.as_bytes()).await;
+        assert_eq!(replay.read_u8().await.unwrap(), 3);
+        let mut returning = phone(state.clone(), &key, &[0; 32]).await;
+        assert_eq!(returning.read_u8().await.unwrap(), 2);
+        assert_eq!(returning.read_u8().await.unwrap(), 0);
+        state.lock().unwrap().active = Some(id.clone());
+        returning.write_u8(0).await.unwrap();
+        assert_eq!(returning.read_u8().await.unwrap(), 1);
+        returning.write_u8(2).await.unwrap();
+        assert!(returning.read_u8().await.is_err());
+        assert!(state.lock().unwrap().active.is_none());
+        state.lock().unwrap().devices.remove(&id);
+        let mut revoked = phone(state, &key, &[0; 32]).await;
+        assert_eq!(revoked.read_u8().await.unwrap(), 3);
     }
 
-    #[test]
-    fn processes_sharing_and_decline_messages() {
-        tauri::async_runtime::block_on(async {
-            let state = Mutex::new(Session::default());
-            let screen = [4, 1, 0, 0, 0, 4, 255, 216, 255, 217, 3];
-            receive_frames(&mut &screen[..], &state, 0).await.unwrap();
-            assert_eq!(state.lock().unwrap().frame.as_deref(), Some("/9j/2Q=="));
-
-            let state = Mutex::new(Session::default());
-            let result = receive_frames(&mut &[2][..], &state, 0).await;
-            assert_eq!(
-                result.unwrap_err(),
-                "Screen sharing was declined on the phone."
-            );
-            assert!(state.lock().unwrap().frame.is_none());
-        });
+    #[tokio::test]
+    async fn accepts_framed_jpeg_and_rejects_oversized_frames() {
+        let bytes = [0, 0, 0, 4, 255, 216, 255, 217];
+        assert_eq!(read_frame(&mut &bytes[..]).await.unwrap(), "/9j/2Q==");
+        let size = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes();
+        assert!(read_frame(&mut &size[..]).await.is_err());
+    }
+    #[tokio::test]
+    async fn requires_approval_and_handles_decline() {
+        let state = Shared::default();
+        state.lock().unwrap().active = Some("test".into());
+        let mut decline = &[2u8][..];
+        assert!(receive_frames(&mut decline, &state, "test").await.is_err());
+        assert!(state.lock().unwrap().frame.is_none());
+        let mut screen = &[4, 1, 0, 0, 0, 4, 255, 216, 255, 217, 3][..];
+        receive_frames(&mut screen, &state, "test").await.unwrap();
+        assert_eq!(state.lock().unwrap().frame.as_deref(), Some("/9j/2Q=="));
     }
 }
