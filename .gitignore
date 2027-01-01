@@ -10,5 +10,7 @@ android/build/
 *.jks
 *.key
 *.p12
+*.lineage
+*.pfx
 .env
 /release/

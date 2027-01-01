@@ -8,6 +8,7 @@ type Apps = Record<string, string>;
 
 export default function Independent({ onExit }: { onExit: () => void }) {
   const [installed, setInstalled] = useState(false);
+  const [usbSession, setUsbSession] = useState(false);
   const [busy, setBusy] = useState('Checking tools…');
   const [error, setError] = useState('');
   const [phones, setPhones] = useState<Phone[]>([]);
@@ -36,7 +37,12 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   async function setup(install: boolean) {
     const available = await invoke<boolean>('independent_setup', { install });
     setInstalled(available);
-    if (available) await refresh();
+  }
+  async function begin() {
+    await invoke('independent_begin');
+    setUsbSession(true);
+    try { await refresh(); }
+    catch (err) { await close(null); throw err; }
   }
   useEffect(() => { void run('Checking tools…', () => setup(false)); }, []);
   useEffect(() => {
@@ -79,7 +85,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   }, [phone, busy, open.length]);
 
   useEffect(() => {
-    if (!installed || busy) return;
+    if (!usbSession || busy) return;
     let stopped = false;
     let timer: number;
     async function scan() {
@@ -88,15 +94,20 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         if (stopped) return;
         setPhones(devices);
         if (phone && !devices.some(d => d.status === 'device' && d.transport === phone.transport && d.serial === phone.serial)) {
-          setPhone(null); setOpen([]); setApps({});
-          setError('USB connection ended. Reconnect your phone and choose Load apps again.');
+          setUsbSession(false); setPhone(null); setPhones([]); setOpen([]); setApps({});
+          setError('USB disconnected. Start another session to reconnect.');
         }
-      } catch (err) { if (!stopped) setError(String(err)); }
+      } catch (err) {
+        if (!stopped) {
+          setError(String(err));
+          await close(null).catch(() => setError('Could not end USB access. Disconnect the cable and quit PocketPane.'));
+        }
+      }
       if (!stopped) timer = window.setTimeout(scan, 2500);
     }
     timer = window.setTimeout(scan, 2500);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [installed, busy, phone]);
+  }, [usbSession, busy, phone]);
   async function load(device: Phone) {
     const result = await invoke<Apps>('independent_apps', { serial: device.serial, transport: device.transport });
     setApps(result); setPhone(device); setQuery(''); setIndex(0);
@@ -111,7 +122,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   async function close(id: string | null) {
     await invoke('independent_close', { id });
     if (id) setOpen(previous => previous.filter(item => item !== id));
-    else { setOpen([]); setApps({}); setPhone(null); }
+    else { setUsbSession(false); setPhones([]); setOpen([]); setApps({}); setPhone(null); }
   }
 
   return <section className="independent">
@@ -131,6 +142,15 @@ export default function Independent({ onExit }: { onExit: () => void }) {
       <h2>Set up Independent Mode</h2>
       <p>Install scrcpy 5.2 and Android Debug Bridge (ADB) from Genymobile’s GitHub release for Apple Silicon. PocketPane checks the download before installing it in Application Support.</p>
       <button className="button primary" disabled={!!busy} onClick={() => run('Downloading and verifying tools…', () => setup(true))}>Install tools · 13 MB</button>
+    </div> : !usbSession ? <div className="device-panel setup-panel">
+      <h2>Allow USB access for this session?</h2>
+      <p>Android debugging gives this Mac broad phone access, including outside PocketPane. Only use your own trusted Mac. Leave “Always allow” unchecked on your phone.</p>
+      <p>PocketPane will check for USB devices. Choosing Load apps reads app names and icons using temporary tools on your phone. Opening an app allows mouse and keyboard control.</p>
+      <p>Closing PocketPane does not revoke Android debugging. Disconnect the cable and turn off USB debugging when finished.</p>
+      <div className="step-buttons">
+        <button className="button" disabled={!!busy} onClick={onExit}>Cancel</button>
+        <button className="button primary" disabled={!!busy} onClick={() => run('Checking USB devices…', begin)}>Start USB session</button>
+      </div>
     </div> : !phone ? <>
       <div className="device-panel setup-panel">
         <div className="launcher-title"><Cable size={20} /><h2>USB devices</h2>
@@ -158,7 +178,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
     </> : <div className="device-panel setup-panel">
       <div className="launcher-title"><h2>{phone.model} · {results.length} apps</h2>
         <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Refreshing…', () => load(phone))}>Refresh apps</button>
-        <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Checking devices…', async () => { await close(null); await refresh(); })}>Switch phone</button>
+        <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Ending USB session…', () => close(null))}>Switch phone</button>
       </div>
       {open.length > 0 && <div className="step-buttons">{open.map(id => <button key={id} className="button" disabled={!!busy} onClick={() => run('Closing…', () => close(id))}><X size={15} />Close {apps[id]}</button>)}</div>}
       <label className="search"><Search size={16} /><input autoFocus ref={search} aria-label="Search independent apps" placeholder="Search apps — try WhatsApp  ⌘F" value={query}
@@ -184,6 +204,6 @@ export default function Independent({ onExit }: { onExit: () => void }) {
       {!results.length && <p>No matching apps.</p>}
     </div>}
     <p className="explain">Apps run on your phone. Some may reopen there or block a second display. Closing a window can end its Android task.</p>
-    <p className="explain"><strong>Only authorize a Mac you trust.</strong> USB debugging grants broad access. Turn it off when finished. To clear all trusted computers, use Revoke USB debugging authorizations in Developer options.</p>
+    {usbSession && <p className="explain"><strong>Only authorize a Mac you trust.</strong> Turn off USB debugging when finished. To clear all trusted computers, use Revoke USB debugging authorizations in Developer options.</p>}
   </section>;
 }

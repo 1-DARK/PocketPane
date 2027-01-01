@@ -13,7 +13,33 @@ const URL: &str =
     "https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-macos-aarch64-v5.2.tar.gz";
 const DIGEST: &str = "d17e8898825532316eb8b15fb1cd2a2c23059d621b1d5ff5918469c7b2ecf454";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
-const FILES: [&str; 3] = ["adb", "scrcpy", "scrcpy-server"];
+// Hash the installed files from the pinned archive, not a local manifest.
+const FILES: [(&str, &str); 3] = [
+    (
+        "adb",
+        "4b33aa705f7c9ac99b8bf10fa145f92569ba23289cabeab5ab4b03b63ccfc1ba",
+    ),
+    (
+        "scrcpy",
+        "93905a5daf1f66a895fedc89bebf206a2a9d0accdd91dec5e1dd9072939806a8",
+    ),
+    (
+        "scrcpy-server",
+        "24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56",
+    ),
+];
+
+fn verified(dir: &Path) -> bool {
+    if dir.is_symlink() {
+        return false;
+    }
+    FILES.iter().all(|(name, expected)| {
+        let path = dir.join(name);
+        path.symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 24 * 1024 * 1024)
+            && fs::read(path).is_ok_and(|bytes| fingerprint(&bytes) == *expected)
+    })
+}
 
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -24,10 +50,10 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
 
 pub(super) fn installed(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = root(app)?.join(DIRECTORY);
-    if FILES.iter().all(|file| dir.join(file).is_file()) {
+    if verified(&dir) {
         Ok(dir)
     } else {
-        Err("Install the Independent Mode tools first.".into())
+        Err("USB tools missing or modified. Remove the old tools folder in Application Support and reinstall the verified tools.".into())
     }
 }
 
@@ -36,7 +62,12 @@ pub async fn independent_setup(app: AppHandle, install: bool) -> Result<bool, St
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return Err("Independent Mode currently requires an Apple Silicon Mac.".into());
     }
-    if installed(&app).is_ok() {
+    if root(&app)?
+        .join(DIRECTORY)
+        .try_exists()
+        .map_err(|_| "Cannot check USB tools.")?
+    {
+        installed(&app)?;
         return Ok(true);
     }
     if !install {
@@ -80,7 +111,7 @@ fn unpack(root: &Path, bytes: &[u8]) -> Result<(), String> {
         .unpack(temp.path())
         .map_err(|_| error)?;
     let dir = temp.path().join(DIRECTORY);
-    if !FILES.iter().all(|name| dir.join(name).is_file()) {
+    if !verified(&dir) {
         return Err("Incomplete scrcpy archive.".into());
     }
     fs::rename(dir, root.join(DIRECTORY)).map_err(|_| error.into())
@@ -117,5 +148,8 @@ mod tests {
             .status()
             .unwrap()
             .success());
+        assert!(verified(&dir));
+        fs::write(dir.join("scrcpy-server"), b"modified").unwrap();
+        assert!(!verified(&dir));
     }
 }

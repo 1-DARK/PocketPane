@@ -18,6 +18,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             independent::tools::independent_setup,
+            independent::independent_begin,
             independent::independent_devices,
             independent::independent_apps,
             independent::icons::independent_icons,

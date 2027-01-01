@@ -2,22 +2,20 @@
 
 **Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
-**[PocketPane v0.8.0](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.0)** redesigns both apps and adds a searchable icon grid to [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet while app windows use USB. No companion APK is needed for this mode.
+**[PocketPane v0.8.1](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.1)** redesigns both apps and adds a searchable icon grid to [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet while app windows use USB. No companion APK is needed for this mode.
 
 ## Download and install
 
-**Already on v0.6.0?** End any active session, then select **Check for updates** on each device. See [in-app updates](#in-app-updates) for details.
-
-**Upgrading from v0.3.0?** Install both files below once without uninstalling the old apps. Future releases can be installed from inside PocketPane.
+**Security update (v0.8.1):** The Android signing key has been rotated using Android’s signed certificate history. The APK no longer requests package-installation privileges, and the Mac asks for explicit consent before USB discovery. The Android in-app installer in v0.8.0 and earlier will reject the new signer; install the APK below with Android’s system installer instead, without uninstalling. Physical upgrade testing is pending. A reported Play Protect warning is unresolved. Do not disable protections or install a flagged APK. See [update instructions](#in-app-updates).
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.8.0/PocketPane.apk) | Debug-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
-| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.8.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
+| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.8.1/PocketPane.apk) | Production-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
+| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.8.1/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
 
-If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.0). The `.tar.gz` and `latest.json` files are for the updater.
+If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.1). The `.tar.gz` and `latest.json` files are for the updater.
 
-[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v080)
+[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v081)
 
 ![PocketPane on Mac with separate USB apps and wireless mirroring options](docs/previews/mac-home.png)
 
@@ -31,10 +29,10 @@ Use **Independent apps** on an Apple Silicon Mac to request a separate Android d
 
 The phone can stay on mobile data. Enable **Mobile Hotspot** and join it from your Mac’s Wi-Fi menu for internet. Independent app windows travel over the USB data cable, not through the hotspot. No router, USB tethering, Wireless debugging, IP address or Android APK is needed. After installing the tools, the USB connection works offline (individual apps may still need internet).
 
-1. Click **Open independent apps** in the v0.8.0 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
+1. Click **Open independent apps** in the v0.8.1 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
 2. On Samsung, go to **Settings → About phone → Software information**, tap **Build number** seven times and confirm on the phone. Open **Settings → Developer options → USB debugging** and enable it if permitted.
 3. Connect the unlocked phone to your Mac with a USB data cable. Review the authorization prompt on your phone and approve only your own Mac. Keep the cable connected.
-4. Wait for your phone under **USB devices**. PocketPane refreshes the list automatically and ignores network ADB connections.
+4. Review the USB access notice and choose **Start USB session**. Leave **Always allow** unchecked on the phone. Wait for your phone under **USB devices**. PocketPane refreshes the list automatically and ignores network ADB connections.
 5. Choose **Load apps** beside your phone, search for **WhatsApp** and press Enter. You can use ⌘F to search again in PocketPane. Close the app window when finished. Save work first: closing a virtual display can end the app’s task.
 
 ![Independent apps grid with sample launcher icons and names](docs/previews/mac-apps.png)
@@ -83,16 +81,16 @@ When not pairing or sharing, tap **Appearance** below **My devices**. Choose **S
 
 ## In-app updates
 
-Install the first updater-enabled release manually on **both devices**, without uninstalling the old apps. On Mac, replace the existing copy in Applications. On Android, open the APK and choose **Update**. Android requires the same signing certificate; independently built APKs with a different key cannot update the published app in place.
+End active sessions before updating. Keep the existing apps installed. Do not uninstall to work around a signing or security warning.
 
-Both apps check GitHub Releases on startup. You can also select **Check for updates** below **My devices** when not pairing or mirroring. Checks and downloads need internet access; offline mirroring does not. Neither app installs silently.
+Both apps check GitHub Releases on startup. You can also select **Check for updates** when not pairing or mirroring. Checks and downloads need internet access; offline mirroring does not. Neither app installs silently.
 
 - **Mac:** Choose **Update and restart**. PocketPane verifies the signed archive and its version before replacing the app. The updater signature is separate from Apple notarization.
-- **Android:** Choose **Update to …**. If prompted, allow PocketPane as an installation source in Android settings, return and tap Update again. PocketPane checks the APK digest, package name, version and installed signing identity. Confirm the update in Android’s installer.
+- **Android (v0.8.1):** PocketPane only checks the version and links to the official release page. It no longer requests permission to install packages. The v0.8.0 and earlier in-app installers require an exact signer match and will reject a rotated key. Open the official APK with Android’s system installer and choose **Update**. The signed certificate history is designed to preserve data on Android 11+; physical upgrade testing is pending. Stop on any warning. No Android installation is required for Independent apps.
 
 An in-place update is designed to retain pairings. macOS may ask for Keychain access again.
 
-## Build v0.8.0
+## Build v0.8.1
 
 For Independent Mode, only the Mac build is required. For regular mirroring, build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
 
@@ -104,9 +102,7 @@ Install a JDK, Android SDK Platform 36, and Build Tools 36.0.0. Set `ANDROID_HOM
 ./android/build-apk.sh
 ```
 
-Transfer **`android/build/PocketPane.apk`** to your phone and open it to install. If USB debugging is configured, you can instead run `adb install -r android/build/PocketPane.apk`. Android requires the same signing key to upgrade an existing installation.
-
-The script creates a debug-signed APK and verifies the SHA-256 digest of [ZXing Core 3.5.3](https://github.com/zxing/zxing), the library used to scan QR codes locally.
+This builds an **unsigned** `android/build/aligned.apk` and runs security policy tests without generating or accessing a signing key. Sign personal development builds with your own separate credentials; they cannot update the published app. The script verifies the SHA-256 digest of [ZXing Core 3.5.3](https://github.com/zxing/zxing), used to scan QR codes locally.
 
 ### macOS · screen viewer
 
@@ -169,7 +165,7 @@ The Android build runs host-side checks for QR validation, mandatory OTP exchang
 ### Packaging future releases (maintainers)
 
 1. Bump the stable `X.Y.Z` version in npm, Cargo, `src-tauri/tauri.conf.json` and `android/build-apk.sh`. Increment Android’s integer version code for every release. Refresh the lockfiles.
-2. Keep the original private signing files outside the repository and back them up securely. `npm run package:release` uses `~/.tauri/pocketpane.key` and `~/.tauri/pocketpane-android.keystore` by default. You can supply file paths using `TAURI_SIGNING_PRIVATE_KEY` and `POCKETPANE_ANDROID_KEYSTORE`. Never regenerate these keys for an existing distribution.
-3. Run `npm ci` then `npm run package:release` on an Apple Silicon Mac. The packaging check verifies the Android certificate and the Mac updater signature against the pinned public key. The Android certificate is the existing debug signing identity; protect it like a release credential. For a password-protected copy of that same keystore, supply `POCKETPANE_ANDROID_KEYSTORE_PASSWORD` through a secure environment. Changing the signing identity breaks existing users’ in-place upgrades.
+2. Back up `~/.tauri/pocketpane.key` (Mac updater), `~/.tauri/pocketpane-release.p12` (Android production), `~/.tauri/pocketpane-signing.lineage` (rotation proof) and `~/.tauri/pocketpane-android.keystore` (legacy, recovery only) in secure offline storage. Back up the two Keychain items under `dev.pocketpane.signing.android` (accounts `release` and `legacy`) separately in a secure password manager. Never commit these files or passwords. Retire any older unprotected backups.
+3. Run `npm ci` then `npm run package:release` on an Apple Silicon Mac. `./android/build-apk.sh --release` signs with the production key via Keychain and verifies the pinned production certificate and rotation history. Secure build systems may override `POCKETPANE_ANDROID_KEYSTORE`, `POCKETPANE_ANDROID_LINEAGE` and `POCKETPANE_ANDROID_KEYSTORE_PASSWORD`. The APK must be non-debuggable and must not request package installation. Test an in-place upgrade from v0.8.0, including saved pairings, and investigate any Play Protect warning before publishing. The Mac updater signature is verified separately.
 4. Attach **all four files** from `release/vX.Y.Z/` to the matching GitHub release: `PocketPane.apk`, `PocketPane-macOS-arm64.zip`, `PocketPane.app.tar.gz`, and `latest.json`. Publish it as the latest stable release only after testing. The ZIP is for manual installs; the signed tarball is for the Mac updater. The manifest contains its signature and the Android APK checksum and version code.
 5. Verify `https://github.com/1-DARK/PocketPane/releases/latest/download/latest.json` and test updating both devices from the previous version. Do not rename or replace assets after publication.

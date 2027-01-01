@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
+case "${1:-}" in ''|--release) ;; *) echo 'Usage: build-apk.sh [--release]' >&2; exit 2;; esac
 
 android_dir="$(cd "$(dirname "$0")" && pwd)"
 project_dir="$(dirname "$android_dir")"
@@ -33,7 +35,7 @@ rm -rf "$build_dir/classes" "$build_dir/dex"
 mkdir -p "$build_dir/classes" "$build_dir/dex"
 "$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --java "$build_dir/generated" --version-code 9 --version-name 0.8.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
+  --java "$build_dir/generated" --version-code 10 --version-name 0.8.1 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 sources=("$src_dir"/java/dev/pocketpane/phone/*.java "$build_dir/generated/dev/pocketpane/phone/R.java")
 javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${sources[@]}"
 # Keep host-only policy checks out of the packaged DEX.
@@ -47,20 +49,13 @@ cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"
 
-keystore="${POCKETPANE_ANDROID_KEYSTORE:-$build_dir/debug.keystore}"
-if [[ ! -f "$keystore" && -n "${POCKETPANE_ANDROID_KEYSTORE:-}" ]]; then
-  echo "Missing signing keystore; refusing to create an incompatible update." >&2
-  exit 1
+permissions=$("$tools_dir/aapt2" dump permissions "$build_dir/aligned.apk")
+if [[ "$permissions" == *INSTALL_PACKAGES* ]]; then
+  echo 'PocketPane must not request installer privileges.' >&2; exit 1
 fi
-if [[ ! -f "$keystore" ]]; then
-  (umask 077; keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PocketPane Debug")
+if [[ "${1:-}" != --release ]]; then
+  printf 'Unsigned development APK: %s/aligned.apk (not for distribution)\n' "$build_dir"
+  exit 0
 fi
-if [[ "$keystore" == "$build_dir/debug.keystore" ]]; then chmod 600 "$keystore"; fi
-# Use an environment reference rather than putting the password in process arguments.
-export POCKETPANE_ANDROID_KEYSTORE_PASSWORD="${POCKETPANE_ANDROID_KEYSTORE_PASSWORD:-android}"
-"$tools_dir/apksigner" sign --ks "$keystore" --ks-pass env:POCKETPANE_ANDROID_KEYSTORE_PASSWORD \
-  --ks-key-alias androiddebugkey --out "$apk" "$build_dir/aligned.apk"
-unset POCKETPANE_ANDROID_KEYSTORE_PASSWORD
-"$tools_dir/apksigner" verify --verbose "$apk"
-printf 'APK built at %s\n' "$apk"
+bash "$android_dir/sign-release.sh" "$tools_dir/apksigner" "$build_dir/aligned.apk" "$apk"
+printf 'Verified release APK: %s\n' "$apk"

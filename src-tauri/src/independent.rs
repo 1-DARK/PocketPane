@@ -26,6 +26,7 @@ impl Phone {
 }
 #[derive(Default)]
 struct Session {
+    grant: Option<u64>,
     phone: Option<Phone>,
     apps: BTreeMap<String, String>,
     windows: BTreeMap<String, Child>,
@@ -35,10 +36,30 @@ struct Session {
 pub struct Desktop(Mutex<Session>);
 
 impl Desktop {
+    fn grant(&self) -> Result<u64, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .grant
+            .ok_or_else(|| "Start a new USB session first.".into())
+    }
+
     pub fn close(&self) {
         // Every child is configured with kill_on_drop, including on app exit.
         *self.0.lock().unwrap() = Session::default();
     }
+}
+
+// Opt in before even enumerating phones: starting adb can bring up Android's
+// trust prompt. The generation also invalidates in-flight scans on exit.
+#[tauri::command]
+pub fn independent_begin(state: State<'_, Desktop>) -> Result<(), String> {
+    let mut s = state.0.lock().unwrap();
+    if s.grant.is_some() {
+        return Err("A USB session is already open.".into());
+    }
+    s.grant = Some(rand::random());
+    Ok(())
 }
 
 fn tool(dir: &Path, name: &str) -> Command {
@@ -146,13 +167,23 @@ pub async fn independent_devices(
     app: AppHandle,
     state: State<'_, Desktop>,
 ) -> Result<Vec<Phone>, String> {
+    let grant = state.grant()?;
     let connected = devices(&tools::installed(&app)?).await?;
     let mut session = state.0.lock().unwrap();
+    session.check(grant)?;
     session.reconcile(&connected);
     Ok(connected)
 }
 
 impl Session {
+    fn check(&self, grant: u64) -> Result<(), String> {
+        if self.grant == Some(grant) {
+            Ok(())
+        } else {
+            Err("USB session ended.".into())
+        }
+    }
+
     fn reconcile(&mut self, devices: &[Phone]) {
         if self.phone.as_ref().is_some_and(|p| {
             !devices
@@ -216,18 +247,21 @@ pub async fn independent_apps(
     serial: String,
     transport: String,
 ) -> Result<BTreeMap<String, String>, String> {
+    let grant = state.grant()?;
     let dir = tools::installed(&app)?;
     let phone = devices(&dir)
         .await?
         .into_iter()
         .find(|p| p.authorized(&serial, &transport))
         .ok_or("That connection is no longer authorized. Refresh devices and select it again.")?;
+    state.0.lock().unwrap().check(grant)?;
     let mut scrcpy = tool(&dir, "scrcpy");
     scrcpy.arg(format!("--serial={serial}")).arg("--list-apps");
     let apps = parse_apps(&run(scrcpy).await?);
     if apps.is_empty() {
         return Err("No launchable apps returned. Unlock the phone and retry.".into());
     }
+    state.0.lock().unwrap().check(grant)?;
     if !devices(&dir)
         .await?
         .iter()
@@ -238,6 +272,7 @@ pub async fn independent_apps(
         );
     }
     let mut session = state.0.lock().unwrap();
+    session.check(grant)?;
     if !session.windows.is_empty() {
         return Err("Close the independent app windows before refreshing.".into());
     }
@@ -268,9 +303,11 @@ pub async fn independent_launch(
     id: String,
     transport: String,
 ) -> Result<(), String> {
+    let grant = state.grant()?;
     let dir = tools::installed(&app)?;
     let online = devices(&dir).await?;
     let mut s = state.0.lock().unwrap();
+    s.check(grant)?;
     s.reconcile(&online);
     let phone = s
         .phone
@@ -336,6 +373,21 @@ pub fn independent_close(state: State<'_, Desktop>, id: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn consent_expires_on_exit_or_transport_change() {
+        let desktop = Desktop::default();
+        assert!(desktop.grant().is_err());
+        desktop.0.lock().unwrap().grant = Some(11);
+        let old = desktop.grant().unwrap();
+        desktop.close();
+        assert!(desktop.grant().is_err());
+        let mut s = desktop.0.lock().unwrap();
+        s.grant = Some(12);
+        assert!(s.check(old).is_err());
+        s.phone = usb_phones("R58 device usb:1-1 transport_id:1", None).pop();
+        s.reconcile(&[]);
+        assert!(s.check(12).is_err());
+    }
     #[test]
     fn requires_authorized_usb_transport() {
         let result = usb_phones("List of devices attached\nabc unauthorized usb:1-1 transport_id:1\nother offline usb:1-2 transport_id:2\nadb-a14._adb-tls-connect._tcp device transport_id:3\n192.168.1.5:5555 device transport_id:4\nemulator-5554 device transport_id:5\nR58 device usb:337600000X product:a14 model:SM_A146B transport_id:6\n", None);

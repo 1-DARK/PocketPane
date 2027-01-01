@@ -30,10 +30,12 @@ pub async fn independent_icons(
     state: State<'_, Desktop>,
     transport: String,
 ) -> Result<BTreeMap<String, String>, String> {
+    let grant = state.grant()?;
     let dir = tools::installed(&app)?;
     let online = devices(&dir).await?;
     let apps = {
         let session = state.0.lock().unwrap();
+        session.check(grant)?;
         let phone = session.phone.as_ref().ok_or("No active phone")?;
         if phone.transport != transport
             || !online
@@ -67,6 +69,12 @@ pub async fn independent_icons(
         .arg(jar.path())
         .arg(&path);
     run(push).await?;
+    if state.grant() != Ok(grant) {
+        let mut cleanup = tool(&dir, "adb");
+        cleanup.args(["-t", &transport, "shell", "rm", "-f", &path]);
+        let _ = run(cleanup).await;
+        return Err("USB session ended.".into());
+    }
     // ADB's transport ID prevents an unplug/replug from targeting another phone.
     // Android 14+ requires read-only dex files. Remove the helper on shell exit.
     let mut read = tool(&dir, "adb");
@@ -74,6 +82,7 @@ pub async fn independent_icons(
         "trap 'rm -f {path}' EXIT; chmod 400 {path} && CLASSPATH={path} app_process / dev.pocketpane.usb.LauncherIcons {ids}"
     ));
     let output = run(read).await?;
+    state.0.lock().unwrap().check(grant)?;
     Ok(parse(&output, &apps))
 }
 
