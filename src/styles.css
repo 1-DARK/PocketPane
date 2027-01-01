@@ -20,7 +20,7 @@ h1, h2, p { margin: 0; }
 .topbar, .wordmark { display: flex; align-items: center; }
 .updates { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 0; font-size: 13px; color: var(--muted); }
 .topbar { justify-content: space-between; flex-wrap: wrap; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
-.mode-buttons, .step-buttons, .independent form { display: flex; flex-wrap: wrap; gap: 8px; }
+.mode-buttons, .step-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .independent .explain, .setup-panel p, .setup-panel details { font-size: 14px; color: var(--muted); line-height: 1.55; }
 .independent .explain { margin: 15px 0; }
 .independent .explain strong { color: var(--accent); }
@@ -30,7 +30,6 @@ h1, h2, p { margin: 0; }
 .setup-panel h2 { font-size: 18px; margin-right: auto; }
 .setup-panel .device { padding: 12px 0 0; border-top: 1px solid var(--border); }
 .setup-panel summary { cursor: pointer; color: var(--accent); }
-.setup-panel form input { min-width: 130px; flex: 1; border-radius: 8px; border: 1px solid var(--border); padding: 10px; background: #15141b; color: inherit; font-size: 14px; }
 .independent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px),1fr)); gap: 8px; max-height: max(220px,42vh); overflow: auto; padding: 5px; }
 .independent-list button { justify-content: space-between; text-align: left; min-width: 0; }
 .independent-list button span, .independent-list small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

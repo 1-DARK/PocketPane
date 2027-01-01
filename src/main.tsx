@@ -84,7 +84,7 @@ function App() {
     </header>
     <section className="section-heading">
       <h1>{active ? active.name || 'Android' : pairing ? 'Pair your phone' : 'My devices'}</h1>
-      {!active && <p>For mirroring, open PocketPane on both devices on the same Wi-Fi or hotspot. For a separate window, choose Independent apps.</p>}
+      {!active && <p>Join your phone’s hotspot or use the same Wi-Fi to mirror with the Android app. For separate app windows, connect a USB data cable and choose Independent apps.</p>}
     </section>
     {error && <p className="notice" role="alert">{error} {isTauri() && <button className="button" onClick={() => retry(n => n + 1)}>Retry</button>}</p>}
     {status && <section className="device-panel">

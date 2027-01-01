@@ -2,20 +2,16 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowUpRight, MonitorSmartphone, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-interface Phone { serial: string; transport: string; model: string }
+interface Phone { serial: string; transport: string; model: string; status: 'device' | 'unauthorized' | 'offline' }
 interface Windows { open: string[]; error: string | null }
 type Apps = Record<string, string>;
 
 export default function Independent({ onExit }: { onExit: () => void }) {
   const [installed, setInstalled] = useState(false);
   const [busy, setBusy] = useState('Checking tools…');
-  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [phones, setPhones] = useState<Phone[]>([]);
   const [phone, setPhone] = useState<Phone | null>(null);
-  const [pairing, setPairing] = useState(true);
-  const [address, setAddress] = useState('');
-  const [code, setCode] = useState('');
   const [apps, setApps] = useState<Apps>({});
   const [open, setOpen] = useState<string[]>([]);
   const [query, setQuery] = useState('');
@@ -29,7 +25,6 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
     setError('');
-    setNotice('');
     try { await fn(); }
     catch (err) { setError(String(err)); }
     finally { setBusy(''); }
@@ -72,25 +67,28 @@ export default function Independent({ onExit }: { onExit: () => void }) {
     return () => { stopped = true; window.clearInterval(timer); };
   }, [phone, busy, open.length]);
 
-  function changeStep(pair: boolean) {
-    setAddress(''); setCode(''); setPairing(pair); setError(''); setNotice('');
-  }
-  async function connect() {
-    const pairingCode = pairing ? code : null;
-    setCode('');
-    await invoke('independent_connect', { address, code: pairingCode });
-    if (pairing) {
-      changeStep(false);
-      setNotice('Paired. Select your phone below, or connect with the port on the main Wireless debugging page.');
-    } else {
-      setAddress('');
-      setNotice('Connected. Select your device below to load its apps.');
+  useEffect(() => {
+    if (!installed || busy) return;
+    let stopped = false;
+    let timer: number;
+    async function scan() {
+      try {
+        const devices = await invoke<Phone[]>('independent_devices');
+        if (stopped) return;
+        setPhones(devices);
+        if (phone && !devices.some(d => d.status === 'device' && d.transport === phone.transport && d.serial === phone.serial)) {
+          setPhone(null); setOpen([]); setApps({});
+          setError('USB connection ended. Reconnect your phone and choose Load apps again.');
+        }
+      } catch (err) { if (!stopped) setError(String(err)); }
+      if (!stopped) timer = window.setTimeout(scan, 2500);
     }
-    await refresh();
-  }
+    timer = window.setTimeout(scan, 2500);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [installed, busy, phone]);
   async function load(device: Phone) {
     const result = await invoke<Apps>('independent_apps', { serial: device.serial, transport: device.transport });
-    setApps(result); setPhone(device); setQuery(''); setIndex(0); setCode(''); setAddress('');
+    setApps(result); setPhone(device); setQuery(''); setIndex(0);
   }
   function launch(id: string) {
     if (!phone || busy || open.includes(id)) return;
@@ -112,10 +110,9 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         <X size={15} />{open.length ? 'Close all & exit' : 'Exit mode'}
       </button>
     </div>
-    <p className="explain">Run Android apps in separate Mac windows. Apps still run on your phone and share its data. Some apps may reopen on the phone or block a second display.</p>
+    <p className="explain"><strong>USB for apps · Hotspot for internet</strong><br />Keep your Mac on your phone’s hotspot. App windows use a USB data cable, not Wi-Fi. No PocketPane APK or wireless debugging required.</p>
     {busy && <p className="notice" role="status">{busy}</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    {notice && <p className="notice" role="status">{notice}</p>}
     {!installed ? <div className="device-panel empty">
       <span className="empty-icon"><MonitorSmartphone size={32} /></span>
       <h2>Set up Independent Mode</h2>
@@ -123,29 +120,23 @@ export default function Independent({ onExit }: { onExit: () => void }) {
       <button className="button primary" disabled={!!busy} onClick={() => run('Downloading and verifying tools…', () => setup(true))}>Install tools · 13 MB</button>
     </div> : !phone ? <>
       <div className="device-panel setup-panel">
-        <div className="launcher-title"><h2>Authorized devices</h2>
+        <div className="launcher-title"><h2>USB devices</h2>
           <button className="button" disabled={!!busy} onClick={() => run('Checking devices…', refresh)}><RefreshCw size={14} />Refresh</button>
         </div>
-        {phones.length === 0 && <p>No authorized devices. Pair below or connect by USB with USB debugging enabled and approve this Mac on the phone.</p>}
+        {phones.length === 0 && !busy && <p role="status">Waiting for a USB device. Unlock your phone and use a cable that supports data, not just charging.</p>}
         {phones.map(device => <div className="device" key={device.transport}>
           <div className="identity"><strong>{device.model}</strong><p>{device.serial}</p></div>
-          <button className="button primary" disabled={!!busy} onClick={() => run('Loading launchable apps…', () => load(device))}>Load apps</button>
+          {device.status === 'device'
+            ? <button className="button primary" disabled={!!busy} onClick={() => run('Loading launchable apps…', () => load(device))}>Load apps</button>
+            : <p role="status">{device.status === 'unauthorized' ? 'Unlock your phone and review the USB debugging prompt.' : 'Offline — reconnect the USB cable.'}</p>}
         </div>)}
       </div>
       <div className="device-panel setup-panel">
-        <h2>Wireless debugging · Galaxy A14 5G</h2>
-        <p>On the same private Wi-Fi, open Settings → Developer options → Wireless debugging. This pairing is separate from PocketPane’s QR code.</p>
+        <h2>Connect your Galaxy A14 5G</h2>
+        <p>1. For internet, turn on Mobile data and Mobile Hotspot on your Samsung. Join that hotspot from Wi-Fi on your Mac.</p>
+        <p>2. On your phone, open Settings → Developer options → USB debugging. Leave USB tethering off.</p>
         <details><summary>Can’t find Developer options?</summary><p>Settings → About phone → Software information → tap Build number seven times. Confirm on your own phone and return to Settings.</p></details>
-        <div className="step-buttons">
-          <button disabled={!!busy} className={'button' + (pairing ? ' primary' : '')} onClick={() => changeStep(true)}>1. Pair this Mac</button>
-          <button disabled={!!busy} className={'button' + (!pairing ? ' primary' : '')} onClick={() => changeStep(false)}>2. Connect</button>
-        </div>
-        <p>{pairing ? 'Tap “Pair device with pairing code”. Enter the temporary address and code from that dialog.' : 'Use “IP address & port” on the main Wireless debugging page. This is different from the pairing port.'}</p>
-        <form onSubmit={e => { e.preventDefault(); if (!busy) void run(pairing ? 'Pairing…' : 'Connecting…', connect); }}>
-          <input required autoComplete="off" spellCheck={false} aria-label="Phone IP address and port" placeholder="192.168.1.10:37801" value={address} onChange={e => setAddress(e.target.value)} />
-          {pairing && <input required type="password" inputMode="numeric" autoComplete="off" maxLength={6} pattern="[0-9]{6}" aria-label="Wireless debugging pairing code" placeholder="6-digit code" value={code} onChange={e => setCode(e.target.value)} />}
-          <button disabled={!!busy} className="button primary">{pairing ? 'Pair' : 'Connect'}</button>
-        </form>
+        <p>3. Connect the USB cable and approve only your own Mac on the phone. Select Load apps above. Keep the cable connected while using apps.</p>
       </div>
     </> : <div className="device-panel setup-panel">
       <div className="launcher-title"><h2>{phone.model} · {results.length} apps</h2>
@@ -167,6 +158,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         </button>)}</div>
       {!results.length && <p>No matching apps.</p>}
     </div>}
-    <p className="explain"><strong>Only authorize a Mac you trust.</strong> Debugging grants broad device access, independent of screen sharing. Closing a window can end its Android task. To revoke access, turn off debugging and forget this Mac on the phone.</p>
+    <p className="explain">Apps run on your phone. Some may reopen there or block a second display. Closing a window can end its Android task.</p>
+    <p className="explain"><strong>Only authorize a Mac you trust.</strong> USB debugging grants broad access. Turn it off when finished. To clear all trusted computers, use Revoke USB debugging authorizations in Developer options.</p>
   </section>;
 }

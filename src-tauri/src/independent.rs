@@ -1,15 +1,11 @@
-//! A separate, explicitly authorized Android Debug Bridge workflow. Never use
-//! PocketPane's QR identity as ADB permission or fall back to the main display.
+//! Independent apps use an authorized USB cable only. The phone's hotspot can
+//! provide internet at the same time, but is never used as an ADB transport.
 pub mod tools;
 
 use serde::Serialize;
-use std::{
-    collections::BTreeMap, net::SocketAddrV4, path::Path, process::Stdio, sync::Mutex,
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Mutex, time::Duration};
 use tauri::{AppHandle, State};
 use tokio::{
-    io::AsyncWriteExt,
     process::{Child, Command},
     time::timeout,
 };
@@ -19,6 +15,13 @@ pub struct Phone {
     serial: String,
     model: String,
     transport: String,
+    status: String,
+}
+
+impl Phone {
+    fn authorized(&self, serial: &str, transport: &str) -> bool {
+        self.status == "device" && self.serial == serial && self.transport == transport
+    }
 }
 #[derive(Default)]
 struct Session {
@@ -37,18 +40,6 @@ impl Desktop {
     }
 }
 
-fn endpoint(value: &str) -> Result<String, String> {
-    value
-        .trim()
-        .parse::<SocketAddrV4>()
-        .ok()
-        .filter(|s| s.ip().is_private() && s.port() != 0)
-        .map(|s| s.to_string())
-        .ok_or_else(|| {
-            "Enter the phone’s private IPv4 address and port, e.g. 192.168.1.10:37801.".into()
-        })
-}
-
 fn tool(dir: &Path, name: &str) -> Command {
     let mut cmd = Command::new(dir.join(name));
     cmd.current_dir(dir)
@@ -57,33 +48,27 @@ fn tool(dir: &Path, name: &str) -> Command {
         .env("ADB", dir.join("adb"))
         .env("SCRCPY_SERVER_PATH", dir.join("scrcpy-server"))
         .env_remove("ANDROID_SERIAL")
-        .env_remove("ADB_SERVER_SOCKET");
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
+        .env_remove("ANDROID_ADB_SERVER_PORT")
+        .env("ADB_MDNS_AUTO_CONNECT", "0");
     cmd
 }
 
-async fn run(mut cmd: Command, code: Option<&str>) -> Result<String, String> {
-    if code.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd
+async fn run(mut cmd: Command) -> Result<String, String> {
+    let child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Could not start the local ADB or scrcpy tool.")?;
-    if let Some(code) = code {
-        // Don't expose the pairing code in process arguments, logs or preferences.
-        let mut input = child.stdin.take().ok_or("Pairing input unavailable.")?;
-        input
-            .write_all(format!("{code}\n").as_bytes())
-            .await
-            .map_err(|_| "Could not submit the pairing code.")?;
-    }
     let output = timeout(Duration::from_secs(25), child.wait_with_output())
         .await
-        .map_err(|_| "Phone did not respond. Check Wireless debugging and the current port.")?
+        .map_err(|_| "Phone did not respond. Unlock it and check the USB data cable.")?
         .map_err(|_| "Could not read the tool response.")?;
     if !output.status.success() {
-        return Err("Phone unavailable. Check authorization, port and connection.".into());
+        return Err(
+            "Phone unavailable. Check the USB cable and approve this Mac on the phone.".into(),
+        );
     }
     Ok(format!(
         "{}\n{}",
@@ -92,50 +77,33 @@ async fn run(mut cmd: Command, code: Option<&str>) -> Result<String, String> {
     ))
 }
 
-#[tauri::command]
-pub async fn independent_connect(
-    app: AppHandle,
-    address: String,
-    code: Option<String>,
-) -> Result<(), String> {
-    let address = endpoint(&address)?;
-    let mut adb = tool(&tools::installed(&app)?, "adb");
-    if let Some(code) = code {
-        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("Enter the six digits on the phone.".into());
-        }
-        adb.args(["pair", &address]);
-        let failure = "Pairing failed. Open Pair device with pairing code again and use its temporary port and code.";
-        let result = run(adb, Some(&code)).await.map_err(|_| failure)?;
-        if !result.contains("Successfully paired") {
-            return Err(failure.into());
-        }
-    } else {
-        adb.args(["connect", &address]);
-        let result = run(adb, None).await?;
-        if !result.lines().any(|line| {
-            line.starts_with("connected to ") || line.starts_with("already connected to ")
-        }) {
-            return Err(
-                "Use IP address & port on the main Wireless debugging page, not the pairing port."
-                    .into(),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn phones(text: &str) -> Vec<Phone> {
+// Only trust a positive USB indication from ADB. Some macOS USB backends
+// omit the usb: field, so also accept the serial selected by adb -d.
+fn usb_phones(text: &str, usb_serial: Option<&str>) -> Vec<Phone> {
     text.lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let serial = fields.next()?;
-            if fields.next()? != "device" || serial.starts_with('-') || serial.len() > 256 {
+            let status = fields.next()?;
+            if !matches!(status, "device" | "offline" | "unauthorized")
+                || serial.starts_with('-')
+                || serial.starts_with("emulator-")
+                || serial.contains(':')
+                || serial.contains("_adb-tls-")
+                || serial.len() > 256
+            {
                 return None;
             }
+            let mut usb = usb_serial == Some(serial);
             let mut model = "Android";
             let mut transport = None;
             for field in fields {
+                if field
+                    .strip_prefix("usb:")
+                    .is_some_and(|path| !path.is_empty())
+                {
+                    usb = true;
+                }
                 if let Some(label) = field.strip_prefix("model:") {
                     model = label;
                 }
@@ -143,10 +111,15 @@ fn phones(text: &str) -> Vec<Phone> {
                     transport = Some(id);
                 }
             }
+            let transport = transport?;
+            if !usb || transport.parse::<u64>().is_err() {
+                return None;
+            }
             Some(Phone {
                 serial: serial.into(),
                 model: model.replace('_', " "),
-                transport: transport?.into(),
+                transport: transport.into(),
+                status: status.into(),
             })
         })
         .collect()
@@ -155,12 +128,40 @@ fn phones(text: &str) -> Vec<Phone> {
 async fn devices(dir: &Path) -> Result<Vec<Phone>, String> {
     let mut adb = tool(dir, "adb");
     adb.args(["devices", "-l"]);
-    Ok(phones(&run(adb, None).await?))
+    let listing = run(adb).await?;
+    let mut phones = usb_phones(&listing, None);
+    if phones.is_empty() && listing.contains("transport_id:") {
+        let mut usb = tool(dir, "adb");
+        usb.args(["-d", "get-serialno"]);
+        if let Ok(serial) = run(usb).await {
+            phones = usb_phones(&listing, serial.lines().next().map(str::trim));
+        }
+    }
+    Ok(phones)
 }
 
 #[tauri::command]
-pub async fn independent_devices(app: AppHandle) -> Result<Vec<Phone>, String> {
-    devices(&tools::installed(&app)?).await
+pub async fn independent_devices(
+    app: AppHandle,
+    state: State<'_, Desktop>,
+) -> Result<Vec<Phone>, String> {
+    let connected = devices(&tools::installed(&app)?).await?;
+    let mut session = state.0.lock().unwrap();
+    session.reconcile(&connected);
+    Ok(connected)
+}
+
+impl Session {
+    fn reconcile(&mut self, devices: &[Phone]) {
+        if self.phone.as_ref().is_some_and(|p| {
+            !devices
+                .iter()
+                .any(|d| d.authorized(&p.serial, &p.transport))
+        }) {
+            // A new cable connection gets a new transport ID, even on the same handset.
+            *self = Self::default();
+        }
+    }
 }
 
 fn package_id(id: &str) -> bool {
@@ -218,13 +219,22 @@ pub async fn independent_apps(
     let phone = devices(&dir)
         .await?
         .into_iter()
-        .find(|p| p.serial == serial && p.transport == transport)
+        .find(|p| p.authorized(&serial, &transport))
         .ok_or("That connection is no longer authorized. Refresh devices and select it again.")?;
     let mut scrcpy = tool(&dir, "scrcpy");
     scrcpy.arg(format!("--serial={serial}")).arg("--list-apps");
-    let apps = parse_apps(&run(scrcpy, None).await?);
+    let apps = parse_apps(&run(scrcpy).await?);
     if apps.is_empty() {
         return Err("No launchable apps returned. Unlock the phone and retry.".into());
+    }
+    if !devices(&dir)
+        .await?
+        .iter()
+        .any(|p| p.authorized(&serial, &transport))
+    {
+        return Err(
+            "USB disconnected while loading apps. Reconnect and select your phone again.".into(),
+        );
     }
     let mut session = state.0.lock().unwrap();
     if !session.windows.is_empty() {
@@ -260,15 +270,11 @@ pub async fn independent_launch(
     let dir = tools::installed(&app)?;
     let online = devices(&dir).await?;
     let mut s = state.0.lock().unwrap();
+    s.reconcile(&online);
     let phone = s
         .phone
         .as_ref()
-        .filter(|p| {
-            p.transport == transport
-                && online
-                    .iter()
-                    .any(|d| d.serial == p.serial && d.transport == transport)
-        })
+        .filter(|p| p.transport == transport)
         .ok_or("The phone disconnected. Select the device again.")?;
     let label = s
         .apps
@@ -330,20 +336,29 @@ pub fn independent_close(state: State<'_, Desktop>, id: Option<String>) {
 mod tests {
     use super::*;
     #[test]
-    fn only_private_endpoints_and_authorized_transports() {
-        assert!(endpoint("192.168.1.8:45021").is_ok());
-        for invalid in [
-            "127.0.0.1:5555",
-            "10.0.0.1:0",
-            "8.8.8.8:49222",
-            "10.0.0.1:1;pwd",
-            "--help",
-        ] {
-            assert!(endpoint(invalid).is_err());
-        }
-        let result = phones("List of devices attached\nabc unauthorized transport_id:1\nother offline transport_id:2\nadb-a14._adb-tls-connect._tcp device product:a14 model:SM_A146B transport_id:3\n");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].model, "SM A146B");
+    fn requires_authorized_usb_transport() {
+        let result = usb_phones("List of devices attached\nabc unauthorized usb:1-1 transport_id:1\nother offline usb:1-2 transport_id:2\nadb-a14._adb-tls-connect._tcp device transport_id:3\n192.168.1.5:5555 device transport_id:4\nemulator-5554 device transport_id:5\nR58 device usb:337600000X product:a14 model:SM_A146B transport_id:6\n", None);
+        assert_eq!(result.len(), 3);
+        assert!(!result[0].authorized("abc", "1"));
+        assert!(!result[1].authorized("other", "2"));
+        assert!(result[2].authorized("R58", "6"));
+        assert_eq!(result[2].model, "SM A146B");
+    }
+    #[test]
+    fn mac_usb_fallback_and_cable_reconnect() {
+        let listing = "R58 device model:SM_A146B transport_id:1\nunknown device transport_id:2";
+        assert!(usb_phones(listing, None).is_empty());
+        let usb = usb_phones(listing, Some("R58"));
+        assert_eq!(usb.len(), 1);
+        let mut session = Session {
+            phone: Some(usb[0].clone()),
+            ..Default::default()
+        };
+        session.apps.insert("com.example".into(), "Example".into());
+        session.reconcile(&usb);
+        assert!(session.phone.is_some());
+        session.reconcile(&usb_phones("R58 device usb:1-1 transport_id:3", None));
+        assert!(session.phone.is_none() && session.apps.is_empty());
     }
     #[test]
     fn parses_scrcpy_app_rows_and_never_forces_or_mirrors() {
@@ -354,7 +369,7 @@ mod tests {
             apps["example.longapp"],
             "Another app with a very long label"
         );
-        let phone = &phones("abc device transport_id:1")[0];
+        let phone = &usb_phones("abc device usb:1-1 transport_id:1", None)[0];
         let args = launch_args(phone, "com.whatsapp", "WhatsApp");
         assert!(args.contains(&"--start-app=com.whatsapp".into()));
         assert!(args.iter().any(|arg| arg.starts_with("--new-display=")));

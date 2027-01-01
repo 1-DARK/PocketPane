@@ -42,7 +42,7 @@ jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
 
 "$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --version-code 7 --version-name 0.7.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
+  --version-code 8 --version-name 0.7.1 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"
