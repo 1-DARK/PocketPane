@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowUpRight, MonitorSmartphone, RefreshCw, Search, X } from 'lucide-react';
+import { Cable, LayoutGrid, MonitorSmartphone, RefreshCw, Search, Smartphone, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 interface Phone { serial: string; transport: string; model: string; status: 'device' | 'unauthorized' | 'offline' }
@@ -13,6 +13,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   const [phones, setPhones] = useState<Phone[]>([]);
   const [phone, setPhone] = useState<Phone | null>(null);
   const [apps, setApps] = useState<Apps>({});
+  const [icons, setIcons] = useState<Record<string, string> | null>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -52,7 +53,17 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   }, [phone]);
   useEffect(() => {
     list.current?.children[index]?.scrollIntoView({ block: 'nearest' });
-  }, [query, index]);
+  }, [query, index, apps]);
+  useEffect(() => {
+    setIcons(null);
+    if (!phone) return;
+    let stopped = false;
+    // Keep search and launch available even when a phone cannot render icons.
+    void invoke<Record<string, string>>('independent_icons', { transport: phone.transport })
+      .then(result => { if (!stopped) setIcons(result || {}); })
+      .catch(() => { if (!stopped) setIcons({}); });
+    return () => { stopped = true; };
+  }, [phone, apps]);
   useEffect(() => {
     if (!phone || busy || !open.length) return;
     let stopped = false;
@@ -105,12 +116,14 @@ export default function Independent({ onExit }: { onExit: () => void }) {
 
   return <section className="independent">
     <div className="topbar">
-      <h1>Independent apps</h1>
+      <div className="wordmark"><span className="brand-icon" />PocketPane</div>
       <button className="button" disabled={!!busy} onClick={() => run('Closing…', async () => { await close(null); onExit(); })}>
         <X size={15} />{open.length ? 'Close all & exit' : 'Exit mode'}
       </button>
     </div>
-    <p className="explain"><strong>USB for apps · Hotspot for internet</strong><br />Keep your Mac on your phone’s hotspot. App windows use a USB data cable, not Wi-Fi. No PocketPane APK or wireless debugging required.</p>
+    <div className="section-heading"><h1>Independent apps</h1>
+      <p>{phone ? `${open.length} of 3 windows open · Keep your phone connected by USB.` : 'Use USB for app windows and keep your hotspot for internet.'}</p>
+    </div>
     {busy && <p className="notice" role="status">{busy}</p>}
     {error && <p className="notice" role="alert">{error}</p>}
     {!installed ? <div className="device-panel empty">
@@ -120,23 +133,27 @@ export default function Independent({ onExit }: { onExit: () => void }) {
       <button className="button primary" disabled={!!busy} onClick={() => run('Downloading and verifying tools…', () => setup(true))}>Install tools · 13 MB</button>
     </div> : !phone ? <>
       <div className="device-panel setup-panel">
-        <div className="launcher-title"><h2>USB devices</h2>
+        <div className="launcher-title"><Cable size={20} /><h2>USB devices</h2>
           <button className="button" disabled={!!busy} onClick={() => run('Checking devices…', refresh)}><RefreshCw size={14} />Refresh</button>
         </div>
         {phones.length === 0 && !busy && <p role="status">Waiting for a USB device. Unlock your phone and use a cable that supports data, not just charging.</p>}
         {phones.map(device => <div className="device" key={device.transport}>
-          <div className="identity"><strong>{device.model}</strong><p>{device.serial}</p></div>
+          <span className="tile"><Smartphone size={22} /></span>
+          <div className="identity"><strong>{device.model}</strong><p className={device.status === 'device' ? 'online' : ''}>{device.status === 'device' && 'Connected · '}{device.serial}</p></div>
           {device.status === 'device'
             ? <button className="button primary" disabled={!!busy} onClick={() => run('Loading launchable apps…', () => load(device))}>Load apps</button>
             : <p role="status">{device.status === 'unauthorized' ? 'Unlock your phone and review the USB debugging prompt.' : 'Offline — reconnect the USB cable.'}</p>}
         </div>)}
       </div>
       <div className="device-panel setup-panel">
-        <h2>Connect your Galaxy A14 5G</h2>
-        <p>1. For internet, turn on Mobile data and Mobile Hotspot on your Samsung. Join that hotspot from Wi-Fi on your Mac.</p>
-        <p>2. On your phone, open Settings → Developer options → USB debugging. Leave USB tethering off.</p>
-        <details><summary>Can’t find Developer options?</summary><p>Settings → About phone → Software information → tap Build number seven times. Confirm on your own phone and return to Settings.</p></details>
-        <p>3. Connect the USB cable and approve only your own Mac on the phone. Select Load apps above. Keep the cable connected while using apps.</p>
+        <h2>Connect your phone</h2>
+        <ol className="steps">
+          <li>Enable USB debugging in Settings → Developer options.
+            <details><summary>Find Developer options on Samsung</summary><p>Open Settings → About phone → Software information. Tap Build number seven times, confirm, then return to Settings.</p></details>
+          </li>
+          <li>Connect a USB data cable and approve your Mac on the unlocked phone.</li>
+          <li>Choose Load apps beside your phone, then search for an app.</li>
+        </ol>
       </div>
     </> : <div className="device-panel setup-panel">
       <div className="launcher-title"><h2>{phone.model} · {results.length} apps</h2>
@@ -148,14 +165,22 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         onChange={e => { setQuery(e.target.value); setIndex(0); }} onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === 'Enter' && results[index]) launch(results[index][0]);
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault(); setIndex(Math.max(0, Math.min(results.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1))));
+          if (list.current && results.length && !e.metaKey && !e.altKey && !e.shiftKey) {
+            const columns = getComputedStyle(list.current).gridTemplateColumns.split(' ').length;
+            const steps: Record<string, number> = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1 };
+            if (e.key in steps && (!query || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+              e.preventDefault();
+              setIndex(Math.max(0, Math.min(results.length - 1, index + steps[e.key])));
+            }
           }
         }} /></label>
       <div className="independent-list" ref={list}>{results.map(([id, label], i) =>
-        <button key={id} disabled={!!busy || open.includes(id)} className={'button' + (index === i ? ' chosen' : '')} onClick={() => launch(id)}>
-          <span>{label}<small>{id}</small></span>{open.includes(id) ? 'Open' : <ArrowUpRight size={17} />}
+        <button key={id} title={label} disabled={!!busy || open.includes(id)} className={index === i ? 'chosen' : ''} onClick={() => launch(id)}>
+          {icons?.[id] ? <img src={`data:image/png;base64,${icons[id]}`} alt="" width={44} height={44} />
+            : <span className="tile" aria-hidden="true"><LayoutGrid size={24} /></span>}
+          <span className="app-label">{label}</span>
         </button>)}</div>
+      {icons && !Object.keys(icons).length && <p role="status">Phone icons unavailable. You can still open apps or try Refresh apps.</p>}
       {!results.length && <p>No matching apps.</p>}
     </div>}
     <p className="explain">Apps run on your phone. Some may reopen there or block a second display. Closing a window can end its Android task.</p>

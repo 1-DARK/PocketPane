@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { MonitorSmartphone, QrCode, Smartphone, X } from 'lucide-react';
+import { ArrowUpRight, Cable, QrCode, Smartphone, Wifi, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Workspace, { type Catalog } from './Workspace';
@@ -71,21 +71,28 @@ function App() {
 
   return <main className={active && frame ? 'app mirroring' : 'app'}>
     <header className="topbar">
-      <div className="wordmark"><span className="brand-icon"><MonitorSmartphone size={19} /></span>PocketPane</div>
+      <div className="wordmark"><span className="brand-icon" />PocketPane</div>
       {active || pairing
         ? <button className="button" disabled={busy} onClick={() => command(active ? 'disconnect_phone' : 'cancel_pairing')}>
             <X size={15} />{active ? 'Disconnect' : 'Cancel'}</button>
-        : <div className="mode-buttons">
-            <button className="button" disabled={busy || !isTauri()} onClick={() => setIndependent(true)}>
-              <MonitorSmartphone size={16} />Independent apps</button>
-            <button className="button primary" disabled={busy || !status} onClick={() => command('pair_phone')}>
-              <QrCode size={16} />Pair new device</button>
-          </div>}
+        : <span className="local"><Wifi size={14} />Local connections</span>}
     </header>
-    <section className="section-heading">
-      <h1>{active ? active.name || 'Android' : pairing ? 'Pair your phone' : 'My devices'}</h1>
-      {!active && <p>Join your phone’s hotspot or use the same Wi-Fi to mirror with the Android app. For separate app windows, connect a USB data cable and choose Independent apps.</p>}
-    </section>
+    {active || pairing ? <section className="section-heading">
+      <h1>{active ? active.name || 'Android' : 'Pair your phone'}</h1>
+      {pairing && <p>Connect both devices to the same Wi-Fi or personal hotspot.</p>}
+    </section> : <>
+      <section className="hero">
+        <span className="eyebrow"><Cable size={16} />USB connection</span>
+        <h1>Independent apps</h1>
+        <p>Open Android apps in separate Mac windows. Use a USB data cable. No Android companion needed.</p>
+        <button className="button" disabled={busy || !isTauri()} onClick={() => setIndependent(true)}>Open independent apps <ArrowUpRight size={16} /></button>
+      </section>
+      <section className="section-heading wireless">
+        <div><h2>Screen mirroring</h2><p>Use the Android companion over Wi-Fi or a hotspot.</p></div>
+        <button className="button primary" disabled={busy || !status} onClick={() => command('pair_phone')}>
+          <QrCode size={16} />Pair new device</button>
+      </section>
+    </>}
     {error && <p className="notice" role="alert">{error} {isTauri() && <button className="button" onClick={() => retry(n => n + 1)}>Retry</button>}</p>}
     {status && <section className="device-panel">
       {active ? frame
@@ -103,7 +110,7 @@ function App() {
         </div>
       : status.devices.length ? status.devices.map(device =>
           <div className="device" key={device.id}>
-            <Smartphone size={24} />
+            <span className="tile"><Smartphone size={22} /></span>
             <div className="identity"><strong>{device.name || 'Android'}</strong>
               <p className={device.online ? 'online' : ''}>{device.online ? 'Online' : 'Offline'} · {device.id.slice(0,8)}</p></div>
             {forget === device.id ? <>
@@ -114,8 +121,8 @@ function App() {
               <button className="button primary" disabled={!device.online || busy} onClick={() => command('connect_phone', device.id)}>Start mirroring</button>
             </>}
           </div>)
-      : <div className="empty"><span className="empty-icon"><QrCode size={32} /></span>
-          <h2>Pair your first Android phone</h2><p>Choose Pair new device, scan the QR code and enter a six-digit code. Your phone will reconnect automatically next time.</p></div>}
+      : <div className="device"><span className="tile"><Smartphone size={22} /></span>
+          <div className="identity"><strong>No paired phones</strong><p>Choose Pair new device, then scan the code with PocketPane on Android.</p></div></div>}
     </section>}
     {status?.message && <p role="status" className="notice">{status.message}</p>}
     {status?.discoveryWarning && <p className="notice">Bonjour unavailable. If the Mac’s address changes, pair again.</p>}

@@ -40,24 +40,20 @@ final class AppUpdates {
     private boolean busy;
     private long nextCheck;
 
-    AppUpdates(Activity activity, LinearLayout parent) {
+    AppUpdates(Activity activity, LinearLayout parent, PaneUi ui) {
         this.activity = activity;
         try {
             installed = activity.getPackageManager().getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
         } catch (PackageManager.NameNotFoundException missing) { throw new IllegalStateException(missing); }
         panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
-        status = new TextView(activity);
-        status.setPadding(0, 32, 0, 12);
-        panel.addView(status);
-        button = new Button(activity);
-        button.setAllCaps(false);
-        button.setOnClickListener(v -> {
+        status = ui.text(panel, "", 14, activity.getColor(R.color.muted), 14, false);
+        status.setGravity(android.view.Gravity.CENTER);
+        button = ui.button(panel, "Check for updates", v -> {
             if (busy || !idle()) return;
             if (offered == null) check(true);
             else install(offered);
         });
-        panel.addView(button);
         parent.addView(panel);
         show("PocketPane " + installed.versionName);
     }

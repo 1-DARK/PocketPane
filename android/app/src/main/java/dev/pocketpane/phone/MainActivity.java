@@ -7,6 +7,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.WindowInsets;
+import android.widget.ImageView;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.media.projection.MediaProjectionManager;
@@ -27,10 +31,11 @@ import android.widget.Toast;
 public final class MainActivity extends Activity {
     private static final int SHARE = 15, SCAN = 16, CAMERA = 17;
     private final MacClient client = MacClient.INSTANCE;
-    private TextView status;
-    private LinearLayout layout, devices;
+    private PaneUi ui;
+    private TextView status, heading, devicesTitle, settingsTitle;
+    private LinearLayout devices, settings;
     private EditText code;
-    private Button approve, control, setup, decline, scan, verify, cancel, appearance;
+    private Button approve, control, setup, decline, scan, verify, cancel;
     private static final String[] THEMES = {"System", "Light", "Dark"};
     private int themeChoice;
     private MacClient.Session requested;
@@ -64,13 +69,31 @@ public final class MainActivity extends Activity {
         SecurityPolicy.protectWindow(getWindow());
         requested = (MacClient.Session) getLastNonConfigurationInstance();
         ScrollView scroll = new ScrollView(this);
-        layout = new LinearLayout(this);
+        ui = new PaneUi(this);
+        LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(24), dp(54), dp(24), dp(36));
+        getWindow().setDecorFitsSystemWindows(false);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return insets;
+        });
+        layout.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(28));
         scroll.setFillViewport(true);
         scroll.addView(layout);
-        label("PocketPane", 31);
-        status = label("", 17);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        layout.addView(brand);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        brand.addView(icon, ui.dp(40), ui.dp(40));
+        ui.text(brand, "PocketPane", 21, getColor(R.color.ink), 0, true).setPadding(ui.dp(10), 0, 0, 0);
+        LinearLayout sessionCard = ui.card(layout, true);
+        ui.text(sessionCard, "SCREEN MIRRORING", 12, 0xffa6ffe7, 0, true).setLetterSpacing(.10f);
+        heading = ui.text(sessionCard, "", 25, Color.WHITE, 8, true);
+        status = ui.text(sessionCard, "", 15, 0xffe6efff, 6, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         code = new EditText(this);
         code.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -78,16 +101,22 @@ public final class MainActivity extends Activity {
         code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         code.setHint("6-digit code");
         code.setSaveEnabled(false);
-        layout.addView(code);
-        verify = button(layout, "Verify and pair", v -> {
+        code.setTextColor(Color.WHITE);
+        code.setHintTextColor(0xffd4e0ff);
+        code.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffa6ffe7));
+        code.setGravity(Gravity.CENTER);
+        code.setTextSize(21);
+        code.setLetterSpacing(.14f);
+        sessionCard.addView(code, ui.space(10));
+        verify = ui.button(sessionCard, "Verify and pair", v -> {
             String value = code.getText().toString();
             if (!value.matches("[0-9]{6}")) { code.setError("Enter all six digits"); return; }
             client.submit(value);
             code.setText("");
         });
-        cancel = button(layout, "Cancel pairing", v -> client.cancel());
-        approve = button(layout, "Share screen · view only", v -> requestSharing(client.current(), false));
-        control = button(layout, "Share screen and allow control", v -> {
+        cancel = ui.button(sessionCard, "Cancel pairing", v -> client.cancel());
+        approve = ui.button(sessionCard, "Share screen · view only", v -> requestSharing(client.current(), false));
+        control = ui.button(sessionCard, "Share screen and allow control", v -> {
             MacClient.Session request = client.current();
             if (request == null) return;
             AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Allow Mac · " + request.pin.substring(0,8) + " to control this session?")
@@ -97,42 +126,33 @@ public final class MainActivity extends Activity {
             dialog.show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
         });
-        setup = button(layout, "Set up optional Mac controls", v -> new AlertDialog.Builder(this)
+        setup = ui.button(layout, "Set up optional Mac controls", v -> new AlertDialog.Builder(this)
             .setTitle("Enable PocketPane controls?")
             .setMessage("In Accessibility settings, enable PocketPane controls to allow taps, swipes and typing from your Mac. You still choose whether to allow control for each share. View-only sharing needs no setup.")
             .setNegativeButton("Cancel", null).setPositiveButton("Open settings", (d, which) ->
                 startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).show());
-        decline = button(layout, "Decline", v -> {
+        decline = ui.button(sessionCard, "Decline", v -> {
             MacClient.Session session = client.current();
             if (session != null) session.finish(session.sharing ? 3 : 2);
         });
-        scan = button(layout, "Scan QR code", v -> {
+        scan = ui.button(sessionCard, "Scan QR code", v -> {
             if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
             else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
         });
-        label("My devices", 21);
-        devices = new LinearLayout(this);
-        devices.setOrientation(LinearLayout.VERTICAL);
-        layout.addView(devices);
-        appearance = button(layout, "Appearance · " + THEMES[themeChoice], v -> chooseTheme());
-        updates = new AppUpdates(this, layout);
+        for (Button primary : new Button[]{scan, verify, approve}) {
+            ui.style(primary, Color.WHITE, 0xff193993);
+            primary.setLayoutParams(ui.space(16));
+        }
+        ui.style(control, 0xff203e9b, Color.WHITE);
+        ui.style(cancel, 0xff203e9b, Color.WHITE);
+        ui.style(decline, 0xffffe7ed, 0xff98243d);
+        devicesTitle = ui.text(layout, "Paired Macs", 19, getColor(R.color.ink), 22, true);
+        devices = ui.card(layout, false);
+        settingsTitle = ui.text(layout, "Settings", 19, getColor(R.color.ink), 22, true);
+        settings = ui.card(layout, false);
+        ui.button(settings, "Appearance · " + THEMES[themeChoice], v -> chooseTheme()).setLayoutParams(ui.space(0));
+        updates = new AppUpdates(this, settings, ui);
         setContentView(scroll);
-    }
-    private TextView label(String text, int size) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setPadding(0, dp(16), 0, dp(14));
-        layout.addView(view);
-        return view;
-    }
-    private Button button(LinearLayout parent, String text, View.OnClickListener action) {
-        Button view = new Button(this);
-        view.setAllCaps(false);
-        view.setText(text);
-        view.setOnClickListener(action);
-        parent.addView(view);
-        return view;
     }
     @Override protected void onStart() { super.onStart(); client.start(this, this::render); render(); }
     @Override protected void onResume() {
@@ -180,7 +200,12 @@ public final class MainActivity extends Activity {
             devices.setVisibility(View.VISIBLE);
         }
         updates.setVisible(idle);
-        appearance.setVisibility(idle ? View.VISIBLE : View.GONE);
+        settings.setVisibility(idle ? View.VISIBLE : View.GONE);
+        settingsTitle.setVisibility(settings.getVisibility());
+        devicesTitle.setVisibility(devices.getVisibility());
+        heading.setText(pending ? "Sharing request" : session != null ? "Sharing your screen"
+            : client.needsCode() ? "Verify your Mac" : client.pairing() ? "Pairing…"
+            : client.selectedPin().isEmpty() ? "Pair your Mac" : "Mac connection");
         scan.setVisibility(idle ? View.VISIBLE : View.GONE);
         code.setVisibility(client.needsCode() ? View.VISIBLE : View.GONE);
         verify.setVisibility(code.getVisibility());
@@ -197,17 +222,26 @@ public final class MainActivity extends Activity {
             ? "Mac · " + session.pin.substring(0,8) + " wants to view your screen. Only approve a request you started."
             : (session.allowControl ? "Sharing with control · " : "Sharing view only · ") + session.pin.substring(0,8));
         devices.removeAllViews();
-        for (String pin : client.devices()) {
+        if (devices.getVisibility() == View.GONE) return;
+        java.util.Set<String> saved = client.devices();
+        if (saved.isEmpty()) {
+            ui.text(devices, "No paired Macs yet", 16, getColor(R.color.ink), 0, true);
+            ui.text(devices, "Connect both devices to the same Wi-Fi or hotspot to pair.", 14, getColor(R.color.muted), 4, false);
+        }
+        for (String pin : saved) {
             String name = "Mac · " + pin.substring(0,8);
             LinearLayout row = new LinearLayout(this);
-            Button select = button(row, name + (pin.equals(client.selectedPin()) ? "  ✓" : ""), v -> client.select(pin, null));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            Button select = ui.button(row, name + (pin.equals(client.selectedPin()) ? "  ✓" : ""), v -> client.select(pin, null));
             select.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             select.setEnabled(idle && !pin.equals(client.selectedPin()));
-            button(row, "Forget", v -> new AlertDialog.Builder(this).setTitle("Forget " + name + "?")
+            Button forget = ui.button(row, "Forget", v -> new AlertDialog.Builder(this).setTitle("Forget " + name + "?")
                 .setMessage("You’ll need to scan a new QR code to reconnect.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Forget", (dialog, which) -> client.forget(pin)).show())
-                .setEnabled(idle);
-            devices.addView(row);
+                .setNegativeButton("Cancel", null).setPositiveButton("Forget", (dialog, which) -> client.forget(pin)).show());
+            forget.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+            ui.style(forget, Color.TRANSPARENT, getColor(R.color.danger));
+            forget.setEnabled(idle);
+            devices.addView(row, ui.space(devices.getChildCount() == 0 ? 0 : 8));
         }
     }
     private void cancelAuthentication() {
@@ -276,5 +310,4 @@ public final class MainActivity extends Activity {
         catch (RuntimeException failure) { session.finish(3); }
         render();
     }
-    private int dp(int pixels) { return Math.round(pixels * getResources().getDisplayMetrics().density); }
 }

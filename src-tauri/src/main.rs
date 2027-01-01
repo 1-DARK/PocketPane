@@ -20,6 +20,7 @@ fn main() {
             independent::tools::independent_setup,
             independent::independent_devices,
             independent::independent_apps,
+            independent::icons::independent_icons,
             independent::independent_launch,
             independent::independent_windows,
             independent::independent_close,

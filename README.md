@@ -2,7 +2,7 @@
 
 **Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
-**[PocketPane v0.7.1](https://github.com/1-DARK/PocketPane/releases/tag/v0.7.1)** automatically detects USB phones for [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet. App windows use USB debugging, not wireless debugging or QR pairing. Compatibility with the Galaxy A14 5G has not yet been verified on hardware.
+**[PocketPane v0.8.0](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.0)** redesigns both apps and adds a searchable icon grid to [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet while app windows use USB. No companion APK is needed for this mode.
 
 ## Download and install
 
@@ -12,14 +12,14 @@
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.7.1/PocketPane.apk) | Debug-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
-| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.7.1/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
+| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.8.0/PocketPane.apk) | Debug-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
+| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.8.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
 
-If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.7.1). The `.tar.gz` and `latest.json` files are for the updater.
+If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.0). The `.tar.gz` and `latest.json` files are for the updater.
 
-[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v071)
+[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v080)
 
-![PocketPane design preview: the Mac displays a six-digit code and Android shows Verify and pair](docs/pairing.svg)
+![PocketPane on Mac with separate USB apps and wireless mirroring options](docs/previews/mac-home.png)
 
 *Design preview with an example code. Your Mac generates a new code for each pairing.*
 
@@ -31,15 +31,19 @@ Use **Independent apps** on an Apple Silicon Mac to request a separate Android d
 
 The phone can stay on mobile data. Enable **Mobile Hotspot** and join it from your Mac’s Wi-Fi menu for internet. Independent app windows travel over the USB data cable, not through the hotspot. No router, USB tethering, Wireless debugging, IP address or Android APK is needed. After installing the tools, the USB connection works offline (individual apps may still need internet).
 
-1. Open **Independent apps** in the v0.7.1 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
+1. Click **Open independent apps** in the v0.8.0 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
 2. On Samsung, go to **Settings → About phone → Software information**, tap **Build number** seven times and confirm on the phone. Open **Settings → Developer options → USB debugging** and enable it if permitted.
 3. Connect the unlocked phone to your Mac with a USB data cable. Review the authorization prompt on your phone and approve only your own Mac. Keep the cable connected.
 4. Wait for your phone under **USB devices**. PocketPane refreshes the list automatically and ignores network ADB connections.
 5. Choose **Load apps** beside your phone, search for **WhatsApp** and press Enter. You can use ⌘F to search again in PocketPane. Close the app window when finished. Save work first: closing a virtual display can end the app’s task.
 
+![Independent apps grid with sample launcher icons and names](docs/previews/mac-apps.png)
+
+*Preview uses sample data. Live icon retrieval has not yet been verified on the Galaxy A14 5G. If a phone cannot supply an icon, you can still launch the app by name.*
+
 **What to expect:** Each launch requests a new virtual display with mouse and keyboard input. Audio and automatic clipboard syncing are disabled. Up to three windows can be requested, but start with one on the A14. Samsung firmware, available video encoders and app policies may limit this. Android can reuse an existing task on the physical screen or block secondary displays. PocketPane does not force-stop the app or fall back to physical-screen mirroring. If WhatsApp was already open, close it yourself before retrying.
 
-**Security:** ADB gives a trusted computer broad debugging access, separate from PocketPane’s view-only and Accessibility controls. Independent Mode starts a temporary scrcpy server on the authorized device. Closing the app windows does **not** revoke ADB trust. Turn off USB debugging when finished. **Revoke USB debugging authorizations** clears all previously authorized computers. If you previously paired wirelessly, forget the Mac separately in Wireless debugging settings. For a shared or untrusted computer, use regular mirroring instead.
+**Security:** ADB gives a trusted computer broad debugging access, separate from PocketPane’s view-only and Accessibility controls. Independent Mode starts a temporary scrcpy server on the authorized device. **Load apps** also runs a temporary icon reader over the authorized USB connection. It asks Android for launcher artwork, returns PNGs to the Mac and removes the helper on normal exit. No companion APK or online icon service is needed. Closing the app windows does **not** revoke ADB trust. Turn off USB debugging when finished. **Revoke USB debugging authorizations** clears all previously authorized computers. If you previously paired wirelessly, forget the Mac separately in Wireless debugging settings. For a shared or untrusted computer, use regular mirroring instead.
 
 ## Pair your devices
 
@@ -49,14 +53,12 @@ Connect both devices to the same private Wi-Fi network, or join one device’s h
 | --- | --- | --- |
 | 1. Scan | Click **Pair new device**. The QR code is valid for two minutes. | Tap **Scan QR code**, allow camera access, and scan the code on your Mac. |
 | 2. Verify | A six-digit code replaces the QR code. | Enter the code and tap **Verify and pair**. You have 60 seconds and three attempts. |
-| 3. Mirror | In **My devices**, click **Start mirroring** beside your online phone. | Choose **Share screen · view only** or [allow control](#control-android-apps), then confirm Android’s system prompt. |
+| 3. Mirror | Under **Screen mirroring**, click **Start mirroring** beside your online phone. | Choose **Share screen · view only** or [allow control](#control-android-apps), then confirm Android’s system prompt. |
 | 4. Stop | Click **Disconnect**. | Alternatively, tap **Stop sharing** or use Android’s screen-sharing controls. |
 
-### My devices
+### Reconnect a saved device
 
-![Design preview of My devices on macOS: an online phone is ready to mirror and an offline phone remains saved](docs/my-devices.svg)
-
-The next time you open both apps, Android looks for the last selected Mac using Bonjour/mDNS and its saved address. If you paired more than one Mac, select the one you want under **My devices** on Android.
+The next time you open both apps, Android looks for the last selected Mac using Bonjour/mDNS and its saved address. If you paired more than one Mac, select the one you want under **Paired Macs** on Android.
 
 **Reconnecting does not start screen capture.** Select **Start mirroring** on the Mac and approve sharing on Android each time. To remove a pairing from both lists, choose **Forget** on each device.
 
@@ -90,7 +92,7 @@ Both apps check GitHub Releases on startup. You can also select **Check for upda
 
 An in-place update is designed to retain pairings. macOS may ask for Keychain access again.
 
-## Build v0.7.1
+## Build v0.8.0
 
 For Independent Mode, only the Mac build is required. For regular mirroring, build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
 
@@ -108,7 +110,7 @@ The script creates a debug-signed APK and verifies the SHA-256 digest of [ZXing 
 
 ### macOS · screen viewer
 
-Install Node.js with npm, Rust with Cargo, and Apple’s Command Line Tools (`xcode-select --install`).
+Install Node.js with npm, Rust with Cargo, Apple’s Command Line Tools (`xcode-select --install`), and the JDK and Android SDK listed above. The source build compiles a small icon reader into the Mac app. Users of the packaged Mac app do not need these build tools.
 
 ```sh
 npm ci

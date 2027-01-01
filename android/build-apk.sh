@@ -31,7 +31,10 @@ fi
 printf '%s  %s\n' 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82 "$zxing" | shasum -a 256 -c -
 rm -rf "$build_dir/classes" "$build_dir/dex"
 mkdir -p "$build_dir/classes" "$build_dir/dex"
-sources=("$src_dir"/java/dev/pocketpane/phone/*.java)
+"$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
+"$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
+  --java "$build_dir/generated" --version-code 9 --version-name 0.8.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
+sources=("$src_dir"/java/dev/pocketpane/phone/*.java "$build_dir/generated/dev/pocketpane/phone/R.java")
 javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${sources[@]}"
 # Keep host-only policy checks out of the packaged DEX.
 mkdir -p "$build_dir/tests"
@@ -40,9 +43,6 @@ java -classpath "$build_dir/tests:$build_dir/classes:$android_jar" dev.pocketpan
 jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
 "$tools_dir/d8" --lib "$android_jar" --min-api 30 --output "$build_dir/dex" "$build_dir/classes.jar" "$zxing"
 
-"$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
-"$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --version-code 8 --version-name 0.7.1 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"

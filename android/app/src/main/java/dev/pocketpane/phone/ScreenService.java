@@ -254,7 +254,7 @@ public final class ScreenService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 0,
             new Intent(this, ScreenService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setSmallIcon(R.drawable.pane_small)
             .setContentTitle(pending != null && pending.session.allowControl
                 ? "PocketPane: screen sharing and Mac control active" : "PocketPane is sharing your screen")
             .setOngoing(true)

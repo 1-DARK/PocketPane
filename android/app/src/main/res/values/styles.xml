@@ -1,11 +1,19 @@
 <resources>
+    <color name="canvas">#F5F7FC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#14203A</color>
+    <color name="muted">#58657E</color>
+    <color name="tint">#E9EFFF</color>
+    <color name="accent">#244FC9</color>
+    <color name="line">#DCE3F0</color>
+    <color name="danger">#AC253E</color>
     <style name="PocketPane" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F7F4FC</item>
-        <item name="android:colorBackground">#F7F4FC</item>
-        <item name="android:colorButtonNormal">#E8E0F6</item>
-        <item name="android:colorAccent">#63409B</item>
-        <item name="android:statusBarColor">#F7F4FC</item>
-        <item name="android:navigationBarColor">#F7F4FC</item>
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:colorBackground">@color/canvas</item>
+        <item name="android:colorButtonNormal">@color/tint</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/canvas</item>
+        <item name="android:navigationBarColor">@color/canvas</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>

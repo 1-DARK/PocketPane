@@ -1,5 +1,6 @@
 //! Independent apps use an authorized USB cable only. The phone's hotspot can
 //! provide internet at the same time, but is never used as an ADB transport.
+pub mod icons;
 pub mod tools;
 
 use serde::Serialize;

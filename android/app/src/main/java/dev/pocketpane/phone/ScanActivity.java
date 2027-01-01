@@ -2,7 +2,12 @@ package dev.pocketpane.phone;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -33,14 +38,41 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         SurfaceView preview = new SurfaceView(this);
         preview.getHolder().addCallback(this);
         layout.addView(preview);
+        PaneUi ui = new PaneUi(this);
+        View frame = new View(this) {
+            final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                float x = getWidth() / 2f, y = getHeight() / 2f;
+                float half = Math.min(x, y) * .69f;
+                border.setStyle(Paint.Style.STROKE);
+                border.setStrokeWidth(ui.dp(3));
+                border.setColor(0xff91ffe0);
+                canvas.drawRoundRect(x - half, y - half, x + half, y + half, ui.dp(18), ui.dp(18), border);
+            }
+        };
+        layout.addView(frame);
         TextView hint = new TextView(this);
         hint.setText("Scan the QR code on your Mac");
         hint.setTextSize(18);
         hint.setTextColor(Color.WHITE);
-        hint.setBackgroundColor(0xb0000000);
+        hint.setBackgroundColor(0xdd101e4a);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(20, 125, 20, 40);
         layout.addView(hint, new FrameLayout.LayoutParams(-1, -2));
+        Button cancel = new Button(this);
+        cancel.setText("Cancel scan");
+        cancel.setAllCaps(false);
+        cancel.setOnClickListener(v -> finish());
+        ui.style(cancel, Color.WHITE, 0xff193993);
+        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        layout.addView(cancel, bottom);
+        getWindow().setDecorFitsSystemWindows(false);
+        layout.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            hint.setPadding(ui.dp(20), bars.top + ui.dp(18), ui.dp(20), ui.dp(18));
+            bottom.bottomMargin = bars.bottom + ui.dp(18);
+            cancel.setLayoutParams(bottom);
+            return insets;
+        });
         setContentView(layout);
     }
     @Override public void surfaceCreated(SurfaceHolder holder) { surface = holder; open(); }
