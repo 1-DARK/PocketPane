@@ -15,6 +15,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   const [phone, setPhone] = useState<Phone | null>(null);
   const [apps, setApps] = useState<Apps>({});
   const [icons, setIcons] = useState<Record<string, string> | null>(null);
+  const [audio, setAudio] = useState(true);
   const [open, setOpen] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -115,7 +116,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   function launch(id: string) {
     if (!phone || busy || open.includes(id)) return;
     void run(`Opening ${apps[id]}…`, async () => {
-      await invoke('independent_launch', { id, transport: phone.transport });
+      await invoke('independent_launch', { id, transport: phone.transport, audio });
       setOpen(previous => [...previous, id]);
     });
   }
@@ -181,6 +182,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Ending USB session…', () => close(null))}>Switch phone</button>
       </div>
       {open.length > 0 && <div className="step-buttons">{open.map(id => <button key={id} className="button" disabled={!!busy} onClick={() => run('Closing…', () => close(id))}><X size={15} />Close {apps[id]}</button>)}</div>}
+      <label className="audio-toggle"><input type="checkbox" checked={audio} disabled={!!open.length} onChange={e => setAudio(e.target.checked)} />Play app audio on this Mac <small>Android 13+. Some apps block audio capture and keep playing on the phone. Applies to windows opened next.</small></label>
       <label className="search"><Search size={16} /><input autoFocus ref={search} aria-label="Search independent apps" placeholder="Search apps — try WhatsApp  ⌘F" value={query}
         onChange={e => { setQuery(e.target.value); setIndex(0); }} onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;

@@ -35,7 +35,7 @@ rm -rf "$build_dir/classes" "$build_dir/dex"
 mkdir -p "$build_dir/classes" "$build_dir/dex"
 "$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --java "$build_dir/generated" --version-code 10 --version-name 0.8.1 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
+  --java "$build_dir/generated" --version-code 11 --version-name 0.8.2 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 sources=("$src_dir"/java/dev/pocketpane/phone/*.java "$build_dir/generated/dev/pocketpane/phone/R.java")
 javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${sources[@]}"
 # Keep host-only policy checks out of the packaged DEX.

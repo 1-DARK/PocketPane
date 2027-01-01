@@ -2,20 +2,20 @@
 
 **Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
-**[PocketPane v0.8.1](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.1)** redesigns both apps and adds a searchable icon grid to [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet while app windows use USB. No companion APK is needed for this mode.
+**[PocketPane v0.8.2](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.2)** redesigns both apps and adds a searchable icon grid to [Independent apps](#independent-apps). Keep your Mac on the phone’s hotspot for internet while app windows use USB. No companion APK is needed for this mode.
 
 ## Download and install
 
-**Security update (v0.8.1):** The Android signing key has been rotated using Android’s signed certificate history. The APK no longer requests package-installation privileges, and the Mac asks for explicit consent before USB discovery. The Android in-app installer in v0.8.0 and earlier will reject the new signer; install the APK below with Android’s system installer instead, without uninstalling. Physical upgrade testing is pending. A reported Play Protect warning is unresolved. Do not disable protections or install a flagged APK. See [update instructions](#in-app-updates).
+**Audio fix (v0.8.2):** Independent apps can now play app audio on the Mac (Android 13+; some apps block capture). **Security update (v0.8.1):** The Android signing key has been rotated using Android’s signed certificate history. The APK no longer requests package-installation privileges, and the Mac asks for explicit consent before USB discovery. The Android in-app installer in v0.8.0 and earlier will reject the new signer; install the APK below with Android’s system installer instead, without uninstalling. Physical upgrade testing is pending. A reported Play Protect warning is unresolved. Do not disable protections or install a flagged APK. See [update instructions](#in-app-updates).
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.8.1/PocketPane.apk) | Production-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
-| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.8.1/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
+| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.8.2/PocketPane.apk) | Production-signed companion for mirroring only. If Play Protect warns or blocks installation, stop. Independent apps does not require this APK. |
+| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.8.2/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
 
-If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.1). The `.tar.gz` and `latest.json` files are for the updater.
+If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.8.2). The `.tar.gz` and `latest.json` files are for the updater.
 
-[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v081)
+[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v082)
 
 ![PocketPane on Mac with separate USB apps and wireless mirroring options](docs/previews/mac-home.png)
 
@@ -29,7 +29,7 @@ Use **Independent apps** on an Apple Silicon Mac to request a separate Android d
 
 The phone can stay on mobile data. Enable **Mobile Hotspot** and join it from your Mac’s Wi-Fi menu for internet. Independent app windows travel over the USB data cable, not through the hotspot. No router, USB tethering, Wireless debugging, IP address or Android APK is needed. After installing the tools, the USB connection works offline (individual apps may still need internet).
 
-1. Click **Open independent apps** in the v0.8.1 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
+1. Click **Open independent apps** in the v0.8.2 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
 2. On Samsung, go to **Settings → About phone → Software information**, tap **Build number** seven times and confirm on the phone. Open **Settings → Developer options → USB debugging** and enable it if permitted.
 3. Connect the unlocked phone to your Mac with a USB data cable. Review the authorization prompt on your phone and approve only your own Mac. Keep the cable connected.
 4. Review the USB access notice and choose **Start USB session**. Leave **Always allow** unchecked on the phone. Wait for your phone under **USB devices**. PocketPane refreshes the list automatically and ignores network ADB connections.
@@ -90,7 +90,7 @@ Both apps check GitHub Releases on startup. You can also select **Check for upda
 
 An in-place update is designed to retain pairings. macOS may ask for Keychain access again.
 
-## Build v0.8.1
+## Build v0.8.2
 
 For Independent Mode, only the Mac build is required. For regular mirroring, build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
 

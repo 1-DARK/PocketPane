@@ -134,3 +134,6 @@ h1 { font-size: clamp(28px, 4.4vw, 38px); letter-spacing: -.045em; line-height: 
   .app { padding: 18px; }
   .section-heading { margin-top: 22px; }
 }
+.audio-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.audio-toggle small { flex-basis: 100%; padding-left: 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.audio-toggle input { accent-color: var(--accent); width: 16px; height: 16px; }

@@ -281,19 +281,26 @@ pub async fn independent_apps(
     Ok(apps)
 }
 
-fn launch_args(phone: &Phone, id: &str, label: &str) -> Vec<String> {
-    vec![
+fn launch_args(phone: &Phone, id: &str, label: &str, audio: bool) -> Vec<String> {
+    let mut args = vec![
         format!("--serial={}", phone.serial),
         "--new-display=900x1600/320".into(),
         format!("--start-app={id}"),
-        "--no-audio".into(),
         "--no-clipboard-autosync".into(),
         "--no-power-on".into(),
         "--no-vd-system-decorations".into(),
         "--max-fps=30".into(),
         "--window-height=700".into(),
         format!("--window-title=PocketPane · {label}"),
-    ]
+    ];
+    // Playback capture (Android 13+) sends app audio to the Mac and, without
+    // --audio-dup, mutes that playback on the phone. Apps may opt out of capture.
+    args.push(if audio {
+        "--audio-source=playback".into()
+    } else {
+        "--no-audio".into()
+    });
+    args
 }
 
 #[tauri::command]
@@ -302,6 +309,7 @@ pub async fn independent_launch(
     state: State<'_, Desktop>,
     id: String,
     transport: String,
+    audio: bool,
 ) -> Result<(), String> {
     let grant = state.grant()?;
     let dir = tools::installed(&app)?;
@@ -325,7 +333,7 @@ pub async fn independent_launch(
         return Err("Close a window first. Up to three displays can be requested.".into());
     }
     let window = tool(&dir, "scrcpy")
-        .args(launch_args(phone, &id, label))
+        .args(launch_args(phone, &id, label, audio))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -423,7 +431,14 @@ mod tests {
             "Another app with a very long label"
         );
         let phone = &usb_phones("abc device usb:1-1 transport_id:1", None)[0];
-        let args = launch_args(phone, "com.whatsapp", "WhatsApp");
+        let args = launch_args(phone, "com.whatsapp", "WhatsApp", true);
+        assert!(
+            args.contains(&"--audio-source=playback".into())
+                && !args.iter().any(|a| a == "--audio-dup" || a == "--no-audio")
+        );
+        assert!(
+            launch_args(phone, "com.whatsapp", "WhatsApp", false).contains(&"--no-audio".into())
+        );
         assert!(args.contains(&"--start-app=com.whatsapp".into()));
         assert!(args.iter().any(|arg| arg.starts_with("--new-display=")));
         assert!(!args
