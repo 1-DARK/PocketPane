@@ -4,13 +4,11 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.InputMethod;
-import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
-import android.os.PowerManager;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -67,8 +65,7 @@ public final class RemoteControl extends AccessibilityService {
     static String apply(RemoteSession session, JSONObject command) throws JSONException {
         RemoteControl service = instance;
         if (service == null || service.active != session || !session.live()) return "Control has ended.";
-        if (service.getSystemService(KeyguardManager.class).isKeyguardLocked()
-                || !service.getSystemService(PowerManager.class).isInteractive()) {
+        if (!SecurityPolicy.unlocked(service)) {
             session.stop();
             return "Unlock your phone and start a new session.";
         }
@@ -83,7 +80,8 @@ public final class RemoteControl extends AccessibilityService {
             case "back": return performGlobalAction(GLOBAL_ACTION_BACK) ? "" : "Back is unavailable.";
             case "launch": {
                 ComponentName app = active.apps.get(command.getString("id"));
-                if (app == null) return "Refresh the app list and try again.";
+                if (app == null || !active.permits(app.getPackageName())) return "App unavailable for control.";
+                foreground = null;
                 Intent intent = Intent.makeMainActivity(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                     | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 startActivity(intent);

@@ -28,6 +28,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        SecurityPolicy.protectWindow(getWindow());
         FrameLayout layout = new FrameLayout(this);
         SurfaceView preview = new SurfaceView(this);
         preview.getHolder().addCallback(this);

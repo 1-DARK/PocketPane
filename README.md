@@ -2,24 +2,42 @@
 
 **Mirror your Android screen on an Apple Silicon Mac over Wi-Fi or a hotspot.** Pair once, then choose when to share. No account, cloud relay, or internet connection is needed while mirroring.
 
+**[PocketPane v0.7.0](https://github.com/1-DARK/PocketPane/releases/tag/v0.7.0)** adds [Independent apps](#independent-apps) on Mac and [stronger Android protections](#privacy-and-limits). Independent apps uses separate Android debugging authorization, not QR pairing. Compatibility with the Galaxy A14 5G has not yet been verified on hardware.
+
 ## Download and install
 
-**[PocketPane v0.6.0](https://github.com/1-DARK/PocketPane/releases/tag/v0.6.0)** adds [Android app search and control](#control-android-apps), [dark mode on Android](#android-appearance), and [in-app updates](#in-app-updates).
+**Already on v0.6.0?** End any active session, then select **Check for updates** on each device. See [in-app updates](#in-app-updates) for details.
 
 **Upgrading from v0.3.0?** Install both files below once without uninstalling the old apps. Future releases can be installed from inside PocketPane.
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.6.0/PocketPane.apk) | Open the debug-signed APK on your phone and follow the prompts. |
-| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.6.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
+| Android 11+ | [Download APK](https://github.com/1-DARK/PocketPane/releases/download/v0.7.0/PocketPane.apk) | Open the debug-signed APK on your phone and follow the prompts. |
+| Apple Silicon Mac | [Download Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.7.0/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized, so macOS may block first launch. |
 
-If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.6.0). The `.tar.gz` and `latest.json` files are for the updater.
+If a direct download fails, choose the APK or ZIP under **Assets** on the [release page](https://github.com/1-DARK/PocketPane/releases/tag/v0.7.0). The `.tar.gz` and `latest.json` files are for the updater.
 
-[Pair your devices](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v060)
+[Independent apps](#independent-apps) · [Pair for mirroring](#pair-your-devices) · [Troubleshooting](#troubleshooting) · [Build from source](#build-v070)
 
 ![PocketPane design preview: the Mac displays a six-digit code and Android shows Verify and pair](docs/pairing.svg)
 
 *Design preview with an example code. Your Mac generates a new code for each pairing.*
+
+## Independent apps
+
+Use **Independent apps** on an Apple Silicon Mac to request a separate Android display for an app such as WhatsApp. This is different from **Start mirroring**, which shows the physical phone screen. You don’t need to open the PocketPane APK for Independent Mode. The Android apps still run on your phone and use the same accounts and data.
+
+**Galaxy A14 5G · Android 15 setup**
+
+1. Open **Independent apps** in the v0.7.0 Mac app and choose **Install tools**. PocketPane downloads [scrcpy 5.2 and ADB](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) from Genymobile, verifies the pinned SHA-256 digest and extracts the tools into the app’s Application Support folder. No Homebrew installation is needed.
+2. Put the phone and Mac on the same trusted Wi-Fi network. On Samsung, go to **Settings → About phone → Software information**, tap **Build number** seven times and confirm on the phone. Open **Settings → Developer options → Wireless debugging** and enable it.
+3. Select **Pair device with pairing code** on the phone. In PocketPane on Mac, enter the temporary `IP:port` and six-digit code from that dialog under **Pair this Mac**. This is **not** the PocketPane QR verification code.
+4. If your phone isn’t under **Authorized devices**, choose **Connect** and use **IP address & port** from the main Wireless debugging page, not the temporary pairing port. Alternatively, use USB debugging and accept the Mac’s authorization prompt on the phone.
+5. Choose **Load apps** beside your phone, search for **WhatsApp** and press Enter. You can use ⌘F to search again in PocketPane. Close the app window when finished. Save work first: closing a virtual display can end the app’s task.
+
+**What to expect:** Each launch requests a new virtual display with mouse and keyboard input. Audio and automatic clipboard syncing are disabled. Up to three windows can be requested, but start with one on the A14. Samsung firmware, available video encoders and app policies may limit this. Android can reuse an existing task on the physical screen or block secondary displays. PocketPane does not force-stop the app or fall back to physical-screen mirroring. If WhatsApp was already open, close it yourself before retrying.
+
+**Security:** ADB gives a trusted computer broad debugging access, separate from PocketPane’s view-only and Accessibility controls. Independent Mode starts a temporary scrcpy server on the authorized device. Closing the app windows does **not** revoke ADB trust. Turn off debugging and forget this Mac in Android’s Wireless debugging settings to revoke wireless access. For a shared or untrusted computer, use regular mirroring instead.
 
 ## Pair your devices
 
@@ -43,7 +61,7 @@ The next time you open both apps, Android looks for the last selected Mac using 
 ## Control Android apps
 
 1. On Android, tap **Set up optional Mac controls**. Review the disclosure, then enable **PocketPane controls** in Android Accessibility settings. You can turn it off there at any time. If your device restricts accessibility services, view-only sharing remains available.
-2. On your paired Mac, click **Start mirroring**. On Android choose **Share screen and allow control**, review the paired Mac’s identifier, and approve full-screen sharing. Only allow a Mac you trust: it can act on your behalf. The view-only option does not share the app list or accept input.
+2. On your paired Mac, click **Start mirroring**. On Android choose **Share screen and allow control** and review the paired Mac’s identifier. In v0.7.0, tap **Verify identity** and use a strong biometric or your phone’s PIN, password or pattern in Android’s system prompt. Then approve screen sharing. Only allow a Mac you trust: it can act on your behalf. View-only sharing does not require biometric verification, share the app list or accept input.
 3. The Mac shows launchable apps alongside the phone screen. Search for a name, choose a result with ↑/↓ and press **Enter**, or click its icon. Use the refresh button after installing or removing apps.
 
 | Mac input | Android action |
@@ -70,9 +88,9 @@ Both apps check GitHub Releases on startup. You can also select **Check for upda
 
 An in-place update is designed to retain pairings. macOS may ask for Keychain access again.
 
-## Build v0.6.0
+## Build v0.7.0
 
-Build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
+For Independent Mode, only the Mac build is required. For regular mirroring, build both apps on your Mac. Run the commands from the repository root. The first build needs internet access to fetch dependencies.
 
 ### Android 11+ · screen sender
 
@@ -100,6 +118,15 @@ Allow **Local Network** access and incoming connections if macOS asks. For devel
 
 ## Privacy and limits
 
+### Android protections in v0.7.0
+
+- **Per-session approval:** Android verifies the phone user before control and ties that approval to the current request. If no supported authentication method is available, use view-only sharing. PocketPane never receives your biometric data or lock credential.
+- **Lock to stop:** Locking the phone or switching off its display ends both view-only and control sessions. Unlocking does not restart sharing.
+- **Pairing and privacy:** The app requires a code exchange for new pairings and uses TLS 1.3 with the pinned Mac certificate. Android protects the QR scanner, pairing and approval windows against screenshots. The app filters obscured touches and requests that Android 12+ hide third-party overlays. Backup and device-transfer exclusions keep pairing preferences local.
+- **Scope:** These controls apply to the PocketPane APK. They do **not** restrict a Mac separately authorized for [Independent apps](#independent-apps) through Android debugging. Disable debugging and revoke the pairing on the phone when finished.
+
+### Regular mirroring
+
 - **Optional control.** In an approved control session, app names, launcher IDs and icons travel over the paired TLS connection. The Mac discards the list on disconnect. PocketPane does not request access to the Android view hierarchy or read text-field contents. Audio is not streamed.
 - **Local video.** Android MediaProjection captures the screen. PocketPane sends JPEG frames over TLS and keeps the latest preview in memory without saving frames to disk.
 - **Device identity.** The single-use QR contains local addresses, a temporary invitation and the Mac’s TLS certificate fingerprint. The phone pins that certificate and signs a fresh challenge using Android Keystore. The Mac stores its identity and trusted phone fingerprints in Keychain.
@@ -109,6 +136,8 @@ Allow **Local Network** access and incoming connections if macOS asks. For devel
 
 | Symptom | What to try |
 | --- | --- |
+| No authorized device in Independent Mode | Make sure Wireless debugging is enabled and your Wi-Fi allows devices to communicate. Use the current connection port and click **Refresh**. If device policy disables debugging, use regular mirroring. |
+| An independent window is blank or closes immediately | Try a single non-protected app with the phone unlocked. Secure content and apps that do not support secondary displays may not work. |
 | No **Pair new device** button | Use the same version on both devices. Versions before v0.3.0 do not support QR pairing. |
 | Screen appears without an app list | Check that both apps are v0.6.0 or later, enable PocketPane controls on Android, then disconnect and start a new session with control allowed. |
 | QR or verification code expired | Cancel pairing on both devices and generate a new QR code. Check camera permission on Android. |
@@ -131,12 +160,12 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ./android/build-apk.sh
 ```
 
-The automated tests simulate pairing, reconnection, revocation, concurrent input and frame handling. Test camera scanning, app launching, gestures, keyboard input, lock and revocation on a physical Android phone and Mac before distributing a build.
+The Android build runs host-side checks for QR validation, mandatory OTP exchange and protected package filtering. The Rust tests simulate pairing, reconnection, revocation, concurrent input and frame handling. Test camera scanning, app launching, gestures, keyboard input, lock and revocation on a physical Android phone and Mac before distributing a build.
 
 ### Packaging future releases (maintainers)
 
 1. Bump the stable `X.Y.Z` version in npm, Cargo, `src-tauri/tauri.conf.json` and `android/build-apk.sh`. Increment Android’s integer version code for every release. Refresh the lockfiles.
 2. Keep the original private signing files outside the repository and back them up securely. `npm run package:release` uses `~/.tauri/pocketpane.key` and `~/.tauri/pocketpane-android.keystore` by default. You can supply file paths using `TAURI_SIGNING_PRIVATE_KEY` and `POCKETPANE_ANDROID_KEYSTORE`. Never regenerate these keys for an existing distribution.
-3. Run `npm ci` then `npm run package:release` on an Apple Silicon Mac. The packaging check verifies the Android certificate and the Mac updater signature against the pinned public key. The Android certificate is the existing debug signing identity; protect it like a release credential.
+3. Run `npm ci` then `npm run package:release` on an Apple Silicon Mac. The packaging check verifies the Android certificate and the Mac updater signature against the pinned public key. The Android certificate is the existing debug signing identity; protect it like a release credential. For a password-protected copy of that same keystore, supply `POCKETPANE_ANDROID_KEYSTORE_PASSWORD` through a secure environment. Changing the signing identity breaks existing users’ in-place upgrades.
 4. Attach **all four files** from `release/vX.Y.Z/` to the matching GitHub release: `PocketPane.apk`, `PocketPane-macOS-arm64.zip`, `PocketPane.app.tar.gz`, and `latest.json`. Publish it as the latest stable release only after testing. The ZIP is for manual installs; the signed tarball is for the Mac updater. The manifest contains its signature and the Android APK checksum and version code.
 5. Verify `https://github.com/1-DARK/PocketPane/releases/latest/download/latest.json` and test updating both devices from the previous version. Do not rename or replace assets after publication.

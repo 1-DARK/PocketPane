@@ -225,7 +225,8 @@ final class MacClient {
                 reply = input.readUnsignedByte();
             }
             if (reply == 4 && !pairing) throw new IOException("Previous connection is still closing");
-            if (reply != 2) {
+            // A new Mac must not be saved if it skips the user's OTP step.
+            if (!SecurityPolicy.acceptReply(pairing, attempts, reply)) {
                 fail("Mac declined this connection. Pair again using a new QR code.");
                 return;
             }
@@ -283,7 +284,7 @@ final class MacClient {
             this.pin = pin;
         }
         synchronized void metadata(int kind, byte[] data) throws IOException {
-            if (closed.get() || !sharing || remote == null) return;
+            if (closed.get() || !sharing || !allowControl || remote == null) return;
             output.writeByte(kind);
             output.writeInt(data.length);
             output.write(data);

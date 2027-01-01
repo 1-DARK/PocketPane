@@ -31,13 +31,11 @@ final class RemoteSession {
         this.owner = owner;
     }
     boolean live() {
-        return owner == MacClient.INSTANCE.current() && owner.remote == this && owner.sharing;
+        return owner == MacClient.INSTANCE.current() && owner.remote == this && owner.sharing && owner.allowControl;
     }
     void stop() { owner.finish(3); }
     boolean permits(String pkg) {
-        if (pkg == null || pkg.equals(context.getPackageName()) || pkg.equals("com.android.settings")
-                || pkg.equals("com.android.systemui") || pkg.endsWith(".permissioncontroller")
-                || pkg.endsWith(".packageinstaller")) return false;
+        if (SecurityPolicy.protectedPackage(pkg, context.getPackageName())) return false;
         for (ComponentName app : apps.values()) if (pkg.equals(app.getPackageName())) return true;
         return false;
     }
@@ -68,7 +66,8 @@ final class RemoteSession {
                 if (entry.activityInfo == null || !entry.activityInfo.exported || !entry.activityInfo.enabled) continue;
                 ComponentName component = new ComponentName(entry.activityInfo.packageName, entry.activityInfo.name);
                 String id = component.flattenToShortString();
-                if (id.length() > 512 || allowed.containsKey(id) || component.getPackageName().equals(context.getPackageName())) continue;
+                if (id.length() > 512 || allowed.containsKey(id)
+                        || SecurityPolicy.protectedPackage(component.getPackageName(), context.getPackageName())) continue;
                 String label = entry.loadLabel(manager).toString();
                 String icon = iconBudget > 0 ? icon(manager, entry) : "";
                 iconBudget -= icon.length();

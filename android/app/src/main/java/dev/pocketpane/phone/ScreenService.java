@@ -73,6 +73,7 @@ public final class ScreenService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
+            if (session != null) session.finish(3);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -91,6 +92,13 @@ public final class ScreenService extends Service {
             }
             session = request.session;
             session.onClosed = this::stopSelf;
+            // Never resume a view-only or control session after the screen locks.
+            registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+            watchingScreen = true;
+            if (!SecurityPolicy.unlocked(this)) {
+                session.finish(3);
+                return START_NOT_STICKY;
+            }
 
             MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             projection = manager.getMediaProjection(request.resultCode, request.data);
@@ -119,8 +127,6 @@ public final class ScreenService extends Service {
             resizeCapture(bounds.width(), bounds.height());
             captureHandler.postDelayed(heartbeat, 3000);
             if (session.allowControl) {
-                registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
-                watchingScreen = true;
                 RemoteSession controls = new RemoteSession(this, session);
                 session.remote = controls;
                 if (!controls.live()) { stopSelf(); return START_NOT_STICKY; }
@@ -172,6 +178,7 @@ public final class ScreenService extends Service {
     private void sendFrame(ImageReader source) {
         MacClient.Session active = session;
         if (active == null) return;
+        if (!SecurityPolicy.unlocked(this)) { active.finish(3); return; }
         byte[] frame;
         try (Image image = source.acquireLatestImage()) {
             long now = SystemClock.elapsedRealtime();
@@ -228,6 +235,7 @@ public final class ScreenService extends Service {
         public void run() {
             MacClient.Session active = session;
             if (active == null) return;
+            if (!SecurityPolicy.unlocked(ScreenService.this)) { active.finish(3); return; }
             try {
                 if (SystemClock.elapsedRealtime() - lastFrameTime >= 3000) active.heartbeat();
             } catch (IOException disconnected) {

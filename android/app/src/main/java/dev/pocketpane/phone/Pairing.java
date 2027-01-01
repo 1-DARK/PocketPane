@@ -34,6 +34,7 @@ final class Pairing {
     final byte[] token;
 
     Pairing(String qr) {
+        if (qr == null || qr.length() > 300) throw new IllegalArgumentException();
         String[] fields = qr.split("\\|", -1);
         if (fields.length != 4 || !fields[0].equals("PP3") || !fields[1].matches("[0-9a-f]{64}")
                 || !fields[2].matches("[0-9a-f]{32}")) throw new IllegalArgumentException();
@@ -63,6 +64,7 @@ final class Pairing {
             }
             public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
                 if (chain == null || chain.length == 0) throw new CertificateException();
+                chain[0].checkValidity();
                 try {
                     byte[] digest = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
                     if (!pin.equals(String.format(Locale.ROOT, "%064x", new BigInteger(1, digest))))
@@ -74,6 +76,7 @@ final class Pairing {
         try {
             tcp.connect(new InetSocketAddress(address, PORT), 1800);
             SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(tcp, address, PORT, true);
+            socket.setEnabledProtocols(new String[]{"TLSv1.3"});
             socket.setSoTimeout(5000);
             socket.startHandshake();
             return socket;

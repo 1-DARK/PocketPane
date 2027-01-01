@@ -33,12 +33,16 @@ rm -rf "$build_dir/classes" "$build_dir/dex"
 mkdir -p "$build_dir/classes" "$build_dir/dex"
 sources=("$src_dir"/java/dev/pocketpane/phone/*.java)
 javac --release 11 -classpath "$android_jar:$zxing" -d "$build_dir/classes" "${sources[@]}"
+# Keep host-only policy checks out of the packaged DEX.
+mkdir -p "$build_dir/tests"
+javac --release 11 -classpath "$build_dir/classes:$android_jar" -d "$build_dir/tests" "$android_dir/tests/SecurityPolicyTest.java"
+java -classpath "$build_dir/tests:$build_dir/classes:$android_jar" dev.pocketpane.phone.SecurityPolicyTest
 jar cf "$build_dir/classes.jar" -C "$build_dir/classes" .
 "$tools_dir/d8" --lib "$android_jar" --min-api 30 --output "$build_dir/dex" "$build_dir/classes.jar" "$zxing"
 
 "$tools_dir/aapt2" compile --dir "$src_dir/res" -o "$build_dir/compiled.zip"
 "$tools_dir/aapt2" link -I "$android_jar" --manifest "$src_dir/AndroidManifest.xml" \
-  --version-code 6 --version-name 0.6.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
+  --version-code 7 --version-name 0.7.0 -o "$build_dir/resources.apk" "$build_dir/compiled.zip"
 cp "$build_dir/resources.apk" "$build_dir/unsigned.apk"
 (cd "$build_dir/dex" && zip -q -j "$build_dir/unsigned.apk" classes.dex)
 "$tools_dir/zipalign" -f 4 "$build_dir/unsigned.apk" "$build_dir/aligned.apk"
@@ -49,10 +53,14 @@ if [[ ! -f "$keystore" && -n "${POCKETPANE_ANDROID_KEYSTORE:-}" ]]; then
   exit 1
 fi
 if [[ ! -f "$keystore" ]]; then
-  keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PocketPane Debug"
+  (umask 077; keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PocketPane Debug")
 fi
-"$tools_dir/apksigner" sign --ks "$keystore" --ks-pass pass:android \
+if [[ "$keystore" == "$build_dir/debug.keystore" ]]; then chmod 600 "$keystore"; fi
+# Use an environment reference rather than putting the password in process arguments.
+export POCKETPANE_ANDROID_KEYSTORE_PASSWORD="${POCKETPANE_ANDROID_KEYSTORE_PASSWORD:-android}"
+"$tools_dir/apksigner" sign --ks "$keystore" --ks-pass env:POCKETPANE_ANDROID_KEYSTORE_PASSWORD \
   --ks-key-alias androiddebugkey --out "$apk" "$build_dir/aligned.apk"
+unset POCKETPANE_ANDROID_KEYSTORE_PASSWORD
 "$tools_dir/apksigner" verify --verbose "$apk"
 printf 'APK built at %s\n' "$apk"

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Workspace, { type Catalog } from './Workspace';
 import Updates from './Updates';
+import Independent from './Independent';
 import './styles.css';
 
 interface Device { id: string; name: string; online: boolean }
@@ -22,6 +23,7 @@ interface Status {
 
 function App() {
   const [status, setStatus] = useState<Status>();
+  const [independent, setIndependent] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -65,18 +67,24 @@ function App() {
     finally { setBusy(false); }
   }
 
+  if (independent) return <main className="app"><Independent onExit={() => setIndependent(false)} /></main>;
+
   return <main className={active && frame ? 'app mirroring' : 'app'}>
     <header className="topbar">
       <div className="wordmark"><span className="brand-icon"><MonitorSmartphone size={19} /></span>PocketPane</div>
       {active || pairing
         ? <button className="button" disabled={busy} onClick={() => command(active ? 'disconnect_phone' : 'cancel_pairing')}>
             <X size={15} />{active ? 'Disconnect' : 'Cancel'}</button>
-        : <button className="button primary" disabled={busy || !status} onClick={() => command('pair_phone')}>
-            <QrCode size={16} />Pair new device</button>}
+        : <div className="mode-buttons">
+            <button className="button" disabled={busy || !isTauri()} onClick={() => setIndependent(true)}>
+              <MonitorSmartphone size={16} />Independent apps</button>
+            <button className="button primary" disabled={busy || !status} onClick={() => command('pair_phone')}>
+              <QrCode size={16} />Pair new device</button>
+          </div>}
     </header>
     <section className="section-heading">
       <h1>{active ? active.name || 'Android' : pairing ? 'Pair your phone' : 'My devices'}</h1>
-      {!active && <p>Open PocketPane on both devices and connect them to the same Wi-Fi or hotspot.</p>}
+      {!active && <p>For mirroring, open PocketPane on both devices on the same Wi-Fi or hotspot. For a separate window, choose Independent apps.</p>}
     </section>
     {error && <p className="notice" role="alert">{error} {isTauri() && <button className="button" onClick={() => retry(n => n + 1)}>Retry</button>}</p>}
     {status && <section className="device-panel">

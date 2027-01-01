@@ -7,11 +7,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -29,6 +34,8 @@ public final class MainActivity extends Activity {
     private static final String[] THEMES = {"System", "Light", "Dark"};
     private int themeChoice;
     private MacClient.Session requested;
+    private MacClient.Session authenticating;
+    private CancellationSignal authSignal;
     private String scannedQr;
     private AppUpdates updates;
 
@@ -54,6 +61,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        SecurityPolicy.protectWindow(getWindow());
         requested = (MacClient.Session) getLastNonConfigurationInstance();
         ScrollView scroll = new ScrollView(this);
         layout = new LinearLayout(this);
@@ -64,7 +72,9 @@ public final class MainActivity extends Activity {
         label("PocketPane", 31);
         status = label("", 17);
         code = new EditText(this);
-        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        code.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
         code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         code.setHint("6-digit code");
         code.setSaveEnabled(false);
@@ -76,15 +86,16 @@ public final class MainActivity extends Activity {
             code.setText("");
         });
         cancel = button(layout, "Cancel pairing", v -> client.cancel());
-        approve = button(layout, "Share screen · view only", v -> requestSharing(false));
+        approve = button(layout, "Share screen · view only", v -> requestSharing(client.current(), false));
         control = button(layout, "Share screen and allow control", v -> {
             MacClient.Session request = client.current();
             if (request == null) return;
-            new AlertDialog.Builder(this).setTitle("Allow Mac · " + request.pin.substring(0,8) + " to control this session?")
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Allow Mac · " + request.pin.substring(0,8) + " to control this session?")
                 .setMessage("This Mac will see your entire screen and app list. It can open apps, tap, swipe and type as you. Only allow a Mac you trust. Stop sharing to end control.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, which) -> {
-                    if (client.current() == request && RemoteControl.available()) requestSharing(true);
-                }).show();
+                .setNegativeButton("Cancel", null).setPositiveButton("Verify identity", (d, which) -> verifyControl(request)).create();
+            SecurityPolicy.protectWindow(dialog.getWindow());
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
         });
         setup = button(layout, "Set up optional Mac controls", v -> new AlertDialog.Builder(this)
             .setTitle("Enable PocketPane controls?")
@@ -133,6 +144,15 @@ public final class MainActivity extends Activity {
             scannedQr = null;
         }
     }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int obscured = MotionEvent.FLAG_WINDOW_IS_OBSCURED | MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED;
+        if ((event.getFlags() & obscured) != 0) return false;
+        return super.dispatchTouchEvent(event);
+    }
+    @Override protected void onDestroy() {
+        cancelAuthentication();
+        super.onDestroy();
+    }
     @Override public Object onRetainNonConfigurationInstance() { return requested; }
     @Override protected void onStop() {
         // A theme change recreates this activity, not the paired connection.
@@ -150,6 +170,15 @@ public final class MainActivity extends Activity {
         MacClient.Session session = client.current();
         boolean pending = session != null && !session.sharing;
         boolean idle = session == null && !client.pairing();
+        if (authenticating != null && authenticating != session) cancelAuthentication();
+        // Protect QR/OTP, approvals and saved devices without blacking out a live mirror.
+        if (session != null && session.sharing) {
+            devices.setVisibility(View.GONE);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            devices.setVisibility(View.VISIBLE);
+        }
         updates.setVisible(idle);
         appearance.setVisibility(idle ? View.VISIBLE : View.GONE);
         scan.setVisibility(idle ? View.VISIBLE : View.GONE);
@@ -158,9 +187,9 @@ public final class MainActivity extends Activity {
         if (!client.needsCode()) code.setText("");
         cancel.setVisibility(client.pairing() ? View.VISIBLE : View.GONE);
         approve.setVisibility(pending ? View.VISIBLE : View.GONE);
-        approve.setEnabled(requested == null);
+        approve.setEnabled(requested == null && authenticating == null);
         control.setVisibility(pending && RemoteControl.available() ? View.VISIBLE : View.GONE);
-        control.setEnabled(requested == null);
+        control.setEnabled(requested == null && authenticating == null);
         setup.setVisibility((idle || pending) && !RemoteControl.available() ? View.VISIBLE : View.GONE);
         decline.setVisibility(session == null ? View.GONE : View.VISIBLE);
         decline.setText(pending ? "Decline" : "Stop sharing");
@@ -181,9 +210,48 @@ public final class MainActivity extends Activity {
             devices.addView(row);
         }
     }
-    private void requestSharing(boolean allowControl) {
-        requested = client.current();
-        if (requested == null || requested.sharing) { requested = null; return; }
+    private void cancelAuthentication() {
+        CancellationSignal signal = authSignal;
+        authSignal = null;
+        authenticating = null;
+        if (signal != null) signal.cancel();
+    }
+    private void verifyControl(MacClient.Session request) {
+        if (request != client.current() || request.sharing || requested != null || authSignal != null
+                || !RemoteControl.available() || !SecurityPolicy.unlocked(this)) return;
+        int methods = BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        if (getSystemService(BiometricManager.class).canAuthenticate(methods) != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(this, "Set a secure phone screen lock to allow control. View-only sharing is still available.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        CancellationSignal signal = new CancellationSignal();
+        authSignal = signal;
+        authenticating = request;
+        render();
+        new BiometricPrompt.Builder(this).setTitle("Allow PocketPane control")
+            .setSubtitle("Mac · " + request.pin.substring(0,8) + " · this session only")
+            .setAllowedAuthenticators(methods).build().authenticate(signal, getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        if (authSignal != signal || isFinishing() || isDestroyed()) return;
+                        authSignal = null;
+                        authenticating = null;
+                        requestSharing(request, true);
+                        render();
+                    }
+                    @Override public void onAuthenticationError(int error, CharSequence message) {
+                        if (authSignal != signal) return;
+                        authSignal = null;
+                        authenticating = null;
+                        render();
+                    }
+                });
+    }
+    private void requestSharing(MacClient.Session request, boolean allowControl) {
+        if (request == null || request != client.current() || request.sharing || requested != null
+                || authenticating != null || !SecurityPolicy.unlocked(this)
+                || (allowControl && !RemoteControl.available())) return;
+        requested = request;
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         requested.allowControl = allowControl;
         Intent consent = allowControl && android.os.Build.VERSION.SDK_INT >= 34
@@ -202,7 +270,8 @@ public final class MainActivity extends Activity {
         MacClient.Session session = requested;
         requested = null;
         if (session == null || client.current() != session) { render(); return; }
-        if (result != RESULT_OK || data == null) { session.finish(2); return; }
+        if (result != RESULT_OK || data == null || !SecurityPolicy.unlocked(this)
+                || (session.allowControl && !RemoteControl.available())) { session.finish(2); return; }
         try { ScreenService.start(this, session, result, data); }
         catch (RuntimeException failure) { session.finish(3); }
         render();
