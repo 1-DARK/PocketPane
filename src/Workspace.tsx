@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowLeft, House, RefreshCw, Search, Smartphone } from 'lucide-react';
+import { ArrowLeft, House, PanelLeft, RefreshCw, Search, Smartphone } from 'lucide-react';
+import { moveSelection } from './launcherKeys';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 
@@ -7,8 +8,9 @@ interface AndroidApp { id: string; name: string; icon: string }
 export interface Catalog { apps: AndroidApp[]; typing: boolean }
 type Send = (command: { action: string; [key: string]: string | number }) => void;
 
-const Launcher = memo(function Launcher({ apps, send, screen }: {
+const Launcher = memo(function Launcher({ apps, send, screen, hidden, setHidden }: {
   apps: AndroidApp[]; send: Send; screen: RefObject<HTMLDivElement | null>;
+  hidden: boolean; setHidden: (hidden: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -21,13 +23,13 @@ const Launcher = memo(function Launcher({ apps, send, screen }: {
     function find(event: globalThis.KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        search.current?.focus();
-        search.current?.select();
+        setHidden(false);
+        requestAnimationFrame(() => { search.current?.focus(); search.current?.select(); });
       }
     }
     window.addEventListener('keydown', find);
     return () => window.removeEventListener('keydown', find);
-  }, []);
+  }, [setHidden]);
   useEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
   }, [selected, query]);
@@ -35,9 +37,9 @@ const Launcher = memo(function Launcher({ apps, send, screen }: {
     send({ action: 'launch', id: app.id });
     screen.current?.focus();
   }
-  return <aside className="launcher">
-    <div className="launcher-title"><strong>Android apps · {apps.length}</strong>
-      <button className="button" title="Refresh apps" aria-label="Refresh apps" onClick={() => send({ action: 'refresh' })}><RefreshCw size={15} /></button>
+  return <aside className="launcher" hidden={hidden} aria-label="App launcher">
+    <div className="launcher-title"><h2>Apps <small>{filtered.length}</small></h2>
+      <button className="icon-button" title="Refresh apps" aria-label="Refresh apps" onClick={() => send({ action: 'refresh' })}><RefreshCw size={15} /></button>
     </div>
     <label className="search"><Search size={16} />
       <input autoFocus ref={search} placeholder="Search apps  ⌘F" aria-label="Search Android apps" value={query}
@@ -46,10 +48,7 @@ const Launcher = memo(function Launcher({ apps, send, screen }: {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter' && filtered[selected]) launch(filtered[selected]);
           if (event.key === 'Escape') { setQuery(''); setIndex(0); screen.current?.focus(); }
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            setIndex(Math.max(0, Math.min(filtered.length - 1, selected + (event.key === 'ArrowDown' ? 1 : -1))));
-          }
+          moveSelection(event, list.current, selected, filtered.length, setIndex);
         }} />
     </label>
     <div className="apps" ref={list}>
@@ -79,6 +78,7 @@ export default function Workspace({ frame, catalog, controlId }: { frame: string
   const image = useRef<HTMLImageElement>(null);
   const start = useRef<{ x: number; y: number; ratio: number; time: number } | null>(null);
   const [problem, setProblem] = useState('');
+  const [focused, setFocused] = useState(false);
   const send: Send = useCallback((command: Parameters<Send>[0]) => {
     setProblem('');
     void invoke('phone_input', { controlId, command }).catch(e => setProblem(String(e)));
@@ -129,14 +129,16 @@ export default function Workspace({ frame, catalog, controlId }: { frame: string
     else return;
     event.preventDefault();
   }
-  return <div className="workspace">
-    <Launcher apps={catalog.apps} send={send} screen={screen} />
+  return <div className={`workspace${focused ? ' concentrate' : ''}`}>
+    <Launcher apps={catalog.apps} send={send} screen={screen} hidden={focused} setHidden={setFocused} />
     <div className="viewer">
       <div className="screen interactive" ref={screen} tabIndex={0} onKeyDown={key} aria-label="Control Android screen">
         <img ref={image} draggable={false} onPointerDown={down} onPointerUp={up} onPointerCancel={() => { start.current = null; }}
           src={frame} alt="Live Android screen" />
       </div>
       <div className="navigation">
+        <button className="icon-button" aria-label="Focus mode" title={focused ? 'Show launcher' : 'Hide launcher'} aria-pressed={focused}
+          onClick={() => { setFocused(!focused); screen.current?.focus(); }}><PanelLeft size={18} /></button>
         <button className="button" onClick={() => send({ action: 'back' })}><ArrowLeft size={15} />Back · Esc</button>
         <button className="button" onClick={() => send({ action: 'home' })}><House size={15} />Home · ⌃H</button>
       </div>

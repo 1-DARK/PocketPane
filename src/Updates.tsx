@@ -2,7 +2,7 @@ import { version as current } from '../package.json';
 import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export default function Updates({ hidden }: { hidden: boolean }) {
+export default function Updates({ hidden, onAvailable }: { hidden: boolean; onAvailable: (available: boolean) => void }) {
   const [version, setVersion] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,7 @@ export default function Updates({ hidden }: { hidden: boolean }) {
       setBusy(false);
     }
   }
+  useEffect(() => { onAvailable(!!version); }, [version, onAvailable]);
   if (hidden) return null;
   return <footer className="updates">
     <span role="status">{message || (version ? `PocketPane ${version} is available` : `PocketPane ${current}`)}</span>

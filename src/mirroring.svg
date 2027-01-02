@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 184" fill="none">
+  <defs>
+    <linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#d2f9f2"/><stop offset="1" stop-color="#8cdbeb"/></linearGradient>
+    <linearGradient id="sea" x1=".12" y1="0" x2=".8" y2="1"><stop stop-color="#62f1ca"/><stop offset=".5" stop-color="#1ac1c8"/><stop offset="1" stop-color="#0755a4"/></linearGradient>
+    <linearGradient id="wave" x2="1" y2="1"><stop stop-color="#38c7e2"/><stop offset=".6" stop-color="#0876cc"/><stop offset="1" stop-color="#24348e"/></linearGradient>
+    <linearGradient id="silver" x2="0" y2="1"><stop stop-color="#f8ffff"/><stop offset="1" stop-color="#91aabe"/></linearGradient>
+    <filter id="lift" x="-60%" y="-60%" width="230%" height="240%"><feDropShadow dx="1" dy="8" stdDeviation="8" flood-color="#13608b" flood-opacity=".3"/></filter>
+    <clipPath id="mac"><rect width="158" height="98" rx="7"/></clipPath>
+    <clipPath id="phone"><rect width="56" height="111" rx="10"/></clipPath>
+    <g id="wall">
+      <path fill="url(#sea)" d="M0 0h160v113H0z"/>
+      <path d="M0 83C24 97 73 67 82 34Q96-12 160 3V0H0Z" fill="#c1ffdf" opacity=".55"/>
+      <path d="M0 110C52 55 87 100 115 37Q128 10 166 9V113H0Z" fill="url(#wave)"/>
+      <path d="M4 110C82 52 77 122 160 43V113H0Z" fill="#1649a1" opacity=".65"/>
+      <path d="M-4 96C25 74 75 89 100 45T161 4" stroke="#9fffee" stroke-width="2"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h420v184H0z"/>
+  <path d="M0 25C163 81 226-27 420 75V0H0Z" fill="white" opacity=".28"/>
+  <path d="M0 84C163 214 268 49 420 128V184H0Z" fill="#32aab6" opacity=".14"/>
+  <g stroke="white" opacity=".55"><circle cx="220" cy="137" r="119"/><circle cx="220" cy="137" r="130"/><circle cx="220" cy="137" r="141"/></g>
+  <g filter="url(#lift)">
+    <rect x="116" y="36" width="170" height="111" rx="11" fill="#142d45" stroke="#e8fdff" stroke-width="2"/>
+    <g transform="translate(122 42)" clip-path="url(#mac)"><use href="#wall"/></g>
+    <path d="M99 144H303Q303 155 288 155H114Q99 155 99 144Z" fill="url(#silver)"/>
+    <path d="M185 144h32l-3 4h-26z" fill="#839da9"/>
+    <g transform="translate(258 48) rotate(8 32 58)">
+      <rect width="64" height="119" rx="14" fill="#142d45" stroke="#e8fdff" stroke-width="1.5"/>
+      <g transform="translate(4 4)" clip-path="url(#phone)"><use href="#wall" x="-59"/></g>
+      <circle cx="32" cy="9" r="2.5" fill="#183e51"/><rect x="22" y="109" width="20" height="2.5" rx="1" fill="#e3ffff"/>
+    </g>
+    <g transform="translate(90 42) rotate(-10 23 23)"><rect width="46" height="46" rx="14" fill="white"/>
+      <path d="M11 19Q23 9 35 19M16 24Q23 18 30 24M21 29Q23 27 25 29" stroke="#008888" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

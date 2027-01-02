@@ -1,7 +1,12 @@
 //! Embedded viewer for the pinned scrcpy 5.2 server, over an authorized USB transport.
 use super::{devices, package_id, run, tool, tools, Desktop};
 use serde::Deserialize;
-use std::{io, path::Path, process::Stdio, time::Duration};
+use std::{
+    io,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
     AppHandle, State,
@@ -24,6 +29,24 @@ pub(super) struct Tab {
     pub audio: bool,
     _close: oneshot::Sender<()>,
     input: mpsc::Sender<Vec<u8>>,
+    last_refresh: Option<Instant>,
+}
+
+impl Tab {
+    fn request_refresh(&mut self, now: Instant) -> Result<(), String> {
+        if self
+            .last_refresh
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(1500))
+        {
+            return Ok(());
+        }
+        // scrcpy 5.2 RESET_VIDEO requests a fresh configuration and keyframe.
+        self.input
+            .try_send(vec![17])
+            .map_err(|_| "USB tab input unavailable")?;
+        self.last_refresh = Some(now);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -37,6 +60,7 @@ impl Tab {
             audio,
             _close,
             input,
+            last_refresh: None,
         }
     }
 }
@@ -49,6 +73,7 @@ pub async fn independent_embed(
     transport: String,
     audio: bool,
     stream: Stream,
+    audio_stream: Stream,
 ) -> Result<(), String> {
     let grant = state.grant()?;
     let dir = tools::installed(&app)?;
@@ -76,6 +101,7 @@ pub async fn independent_embed(
             audio,
             _close: close,
             input,
+            last_refresh: None,
         },
     );
     tauri::async_runtime::spawn(async move {
@@ -84,7 +110,7 @@ pub async fn independent_embed(
         let remote = format!("/data/local/tmp/pocketpane-view-{suffix}.jar");
         let result = tokio::select! {
             _ = &mut closed => None,
-            result = serve(&dir, &transport, &suffix, &socket, &remote, &id, audio, &stream, commands) => Some(result),
+            result = serve(&dir, &transport, &suffix, &socket, &remote, &id, audio, &stream, &audio_stream, commands) => Some(result),
         };
         if result.is_some() {
             let _ = stream.send(vec![5].into());
@@ -109,6 +135,7 @@ async fn serve(
     id: &str,
     audio: bool,
     stream: &Stream,
+    audio_stream: &Stream,
     mut commands: mpsc::Receiver<Vec<u8>>,
 ) -> Result<(), String> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -148,6 +175,7 @@ async fn serve(
         _ = server.wait() => return Err("Android display server stopped".into()),
     };
     drop(listener);
+    control.set_nodelay(true).map_err(|e| e.to_string())?;
     let mut start = vec![16, id.len() as u8];
     start.extend(id.as_bytes());
     control.write_all(&start).await.map_err(|e| e.to_string())?;
@@ -159,8 +187,9 @@ async fn serve(
     };
     let output = async {
         if let Some(sound) = sound {
-            if audio_packets(sound, stream).await.is_err() {
-                let _ = stream.send(vec![6].into());
+            // A large video frame must not block ordered delivery of PCM packets.
+            if audio_packets(sound, audio_stream).await.is_err() {
+                let _ = audio_stream.send(vec![6].into());
             }
         }
         std::future::pending::<()>().await;
@@ -326,9 +355,31 @@ pub fn independent_tab_input(
         .map_err(|_| "USB tab input unavailable".into())
 }
 
+#[tauri::command]
+pub fn independent_tab_resync(state: State<'_, Desktop>, id: String) -> Result<(), String> {
+    let mut session = state.0.lock().unwrap();
+    let tab = session.tabs.get_mut(&id).ok_or("This tab is closed")?;
+    tab.request_refresh(Instant::now())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resync_is_rate_limited() {
+        let (close, _) = oneshot::channel();
+        let (input, mut rx) = mpsc::channel(2);
+        let mut tab = Tab::test_tab(false, close, input);
+        let now = Instant::now();
+        tab.request_refresh(now).unwrap();
+        tab.request_refresh(now + Duration::from_millis(900))
+            .unwrap();
+        tab.request_refresh(now + Duration::from_millis(1500))
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap(), vec![17]);
+        assert_eq!(rx.try_recv().unwrap(), vec![17]);
+        assert!(rx.try_recv().is_err());
+    }
     #[test]
     fn control_packets_are_bounded_and_use_virtual_finger() {
         let data = Input::Touch {

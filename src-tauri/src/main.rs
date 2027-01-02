@@ -25,6 +25,7 @@ fn main() {
             independent::independent_launch,
             independent::viewer::independent_embed,
             independent::viewer::independent_tab_input,
+            independent::viewer::independent_tab_resync,
             independent::independent_windows,
             independent::independent_close,
             updates::check_update,
