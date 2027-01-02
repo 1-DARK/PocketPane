@@ -14,11 +14,9 @@ const URL: &str =
 const DIGEST: &str = "d17e8898825532316eb8b15fb1cd2a2c23059d621b1d5ff5918469c7b2ecf454";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 // Hash the installed files from the pinned archive, not a local manifest.
+const ADB_DIGEST: &str = "4b33aa705f7c9ac99b8bf10fa145f92569ba23289cabeab5ab4b03b63ccfc1ba";
 const FILES: [(&str, &str); 3] = [
-    (
-        "adb",
-        "4b33aa705f7c9ac99b8bf10fa145f92569ba23289cabeab5ab4b03b63ccfc1ba",
-    ),
+    ("adb", ADB_DIGEST),
     (
         "scrcpy",
         "93905a5daf1f66a895fedc89bebf206a2a9d0accdd91dec5e1dd9072939806a8",
@@ -33,12 +31,20 @@ fn verified(dir: &Path) -> bool {
     if dir.is_symlink() {
         return false;
     }
-    FILES.iter().all(|(name, expected)| {
-        let path = dir.join(name);
-        path.symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= 24 * 1024 * 1024)
-            && fs::read(path).is_ok_and(|bytes| fingerprint(&bytes) == *expected)
-    })
+    FILES
+        .iter()
+        .all(|(name, expected)| verified_file(&dir.join(name), expected))
+}
+
+fn verified_file(path: &Path, expected: &str) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 24 * 1024 * 1024)
+        && fs::read(path).is_ok_and(|bytes| fingerprint(&bytes) == expected)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn is_pinned_adb(path: &Path) -> bool {
+    verified_file(path, ADB_DIGEST)
 }
 
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -126,9 +132,9 @@ mod tests {
         assert!(unpack(root.path(), b"not the pinned archive").is_err());
         assert!(!root.path().join(DIRECTORY).exists());
     }
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the official scrcpy archive"]
-    fn verify_official_tools() {
+    async fn verify_official_tools() {
         let bytes = fs::read(std::env::var_os("SCRCPY_ARCHIVE").unwrap()).unwrap();
         let root = tempfile::tempdir().unwrap();
         unpack(root.path(), &bytes).unwrap();
@@ -149,6 +155,27 @@ mod tests {
             .unwrap()
             .success());
         assert!(verified(&dir));
+        #[cfg(target_os = "macos")]
+        {
+            // A real pinned ADB process connects to a private Unix socket without a phone.
+            let endpoint = super::super::private_dir().unwrap();
+            let path = endpoint.path().join("test");
+            let listener = tokio::net::UnixListener::bind(&path).unwrap();
+            let server = format!("localfilesystem:{}", path.display());
+            let _child = super::super::tool(&dir, "adb")
+                .args(["-L", &server, "server-status"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(super::super::viewer::pinned_adb_peer(
+                stream.peer_cred().unwrap()
+            ));
+        }
         fs::write(dir.join("scrcpy-server"), b"modified").unwrap();
         assert!(!verified(&dir));
     }

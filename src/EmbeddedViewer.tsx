@@ -6,7 +6,7 @@ export function supportsViewer() {
   return typeof VideoDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined';
 }
 
-export function createViewer(audio: boolean, status: (message: string) => void, ended: () => void, refreshVideo: () => void) {
+export function createViewer(audio: boolean, status: (message: string) => void, ended: (message?: string) => void, refreshVideo: () => void) {
   let target: HTMLCanvasElement | null = null;
   let context: CanvasRenderingContext2D | null = null;
   let latestFrame: VideoFrame | null = null;
@@ -54,7 +54,11 @@ export function createViewer(audio: boolean, status: (message: string) => void, 
     if (closed) return;
     const data = new Uint8Array(packet);
     const kind = data[0];
-    if (kind === 5) { status('The Android display closed or could not start. Try a separate window.'); ended(); return; }
+    if (kind === 5) { ended(); return; }
+    if (kind === 7) {
+      ended('PocketPane could not verify the ADB process for this tab. Stop the ADB server started by another Android debugging tool before retrying, or open the app in a separate window.');
+      return;
+    }
     if (kind === 6) { status('Android audio could not be captured.'); return; }
     if (data.length < 9) return;
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);

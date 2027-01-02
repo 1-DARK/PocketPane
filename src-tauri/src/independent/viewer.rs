@@ -1,5 +1,5 @@
 //! Embedded viewer for the pinned scrcpy 5.2 server, over an authorized USB transport.
-use super::{devices, package_id, run, tool, tools, Desktop};
+use super::{devices, package_id, private_dir, run, tool, tools, Desktop};
 use serde::Deserialize;
 use std::{
     io,
@@ -13,12 +13,13 @@ use tauri::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{UnixListener, UnixStream},
     sync::{mpsc, oneshot},
     time::timeout,
 };
 
 const STARTUP: Duration = Duration::from_secs(15);
+const UNVERIFIED_PEER: &str = "Unverified USB tunnel peer";
 const MAX_PACKET: usize = 2 * 1024 * 1024;
 const SESSION: u64 = 1 << 63;
 const CONFIG: u64 = 1 << 62;
@@ -112,8 +113,13 @@ pub async fn independent_embed(
             _ = &mut closed => None,
             result = serve(&dir, &transport, &suffix, &socket, &remote, &id, audio, &stream, &audio_stream, commands) => Some(result),
         };
-        if result.is_some() {
-            let _ = stream.send(vec![5].into());
+        if let Some(result) = result {
+            let kind = if result.as_ref().err().is_some_and(|e| e == UNVERIFIED_PEER) {
+                7
+            } else {
+                5
+            };
+            let _ = stream.send(vec![kind].into());
         }
         let mut reverse = tool(&dir, "adb");
         reverse.args(["-t", &transport, "reverse", "--remove", &socket]);
@@ -138,15 +144,12 @@ async fn serve(
     audio_stream: &Stream,
     mut commands: mpsc::Receiver<Vec<u8>>,
 ) -> Result<(), String> {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .map_err(|e| e.to_string())?;
-    let port = format!(
-        "tcp:{}",
-        listener.local_addr().map_err(|e| e.to_string())?.port()
-    );
+    let endpoint = private_dir().map_err(|e| e.to_string())?;
+    let path = endpoint.path().join("stream");
+    let listener = UnixListener::bind(&path).map_err(|e| e.to_string())?;
+    let target = format!("localfilesystem:{}", path.display());
     let mut adb = tool(dir, "adb");
-    adb.args(["-t", transport, "reverse", "--no-rebind", socket, &port]);
+    adb.args(["-t", transport, "reverse", "--no-rebind", socket, &target]);
     run(adb).await?;
     let mut adb = tool(dir, "adb");
     adb.args(["-t", transport, "push"])
@@ -160,22 +163,12 @@ async fn serve(
     let mut server = adb.args(["-t", transport, "shell", "-T"])
         .arg(format!("trap 'rm -f {remote}' EXIT; chmod 400 {remote} && CLASSPATH={remote} app_process / com.genymobile.scrcpy.Server 5.2 scid={suffix} log_level=warn cleanup=false new_display=720x1280/280 power_on=false clipboard_autosync=false send_device_meta=false send_dummy_byte=false audio={audio} audio_codec=raw audio_source=playback"))
         .stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    let link = async {
-        let (video, _) = listener.accept().await?;
-        let sound = if audio {
-            Some(listener.accept().await?.0)
-        } else {
-            None
-        };
-        let (control, _) = listener.accept().await?;
-        Ok::<_, io::Error>((video, sound, control))
-    };
     let (video, sound, mut control) = tokio::select! {
-        result = timeout(STARTUP, link) => result.map_err(|_| "Timed out starting Android display")?.map_err(|e| e.to_string())?,
+        result = timeout(STARTUP, accept_streams(&listener, audio, pinned_adb_peer)) => result.map_err(|_| "Timed out starting Android display")?.map_err(|e| e.to_string())?,
         _ = server.wait() => return Err("Android display server stopped".into()),
     };
     drop(listener);
-    control.set_nodelay(true).map_err(|e| e.to_string())?;
+    drop(endpoint);
     let mut start = vec![16, id.len() as u8];
     start.extend(id.as_bytes());
     control.write_all(&start).await.map_err(|e| e.to_string())?;
@@ -202,6 +195,60 @@ async fn serve(
     }
 }
 
+// Only accept streams from the verified ADB daemon, using kernel peer credentials.
+// All three connections must come from the same process before any control is sent.
+async fn accept_streams(
+    listener: &UnixListener,
+    audio: bool,
+    verify: impl Fn(tokio::net::unix::UCred) -> bool,
+) -> io::Result<(UnixStream, Option<UnixStream>, UnixStream)> {
+    let denied = || io::Error::new(io::ErrorKind::PermissionDenied, UNVERIFIED_PEER);
+    let (video, _) = listener.accept().await?;
+    let peer = video.peer_cred()?;
+    if peer.pid().is_none() || !verify(peer) {
+        return Err(denied());
+    }
+    let sound = if audio {
+        let (sound, _) = listener.accept().await?;
+        if sound.peer_cred()? != peer {
+            return Err(denied());
+        }
+        Some(sound)
+    } else {
+        None
+    };
+    let (control, _) = listener.accept().await?;
+    if control.peer_cred()? != peer {
+        return Err(denied());
+    }
+    Ok((video, sound, control))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn pinned_adb_peer(peer: tokio::net::unix::UCred) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(pid) = peer.pid().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: geteuid has no arguments; proc_pidpath receives a writable buffer of the supplied size.
+    let size = unsafe {
+        if peer.uid() != libc::geteuid() {
+            return false;
+        }
+        libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32)
+    };
+    let Ok(path) = std::ffi::CStr::from_bytes_until_nul(&path) else {
+        return false;
+    };
+    size > 0 && tools::is_pinned_adb(Path::new(std::ffi::OsStr::from_bytes(path.to_bytes())))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pinned_adb_peer(_: tokio::net::unix::UCred) -> bool {
+    false
+}
+
 async fn packet<T: AsyncReadExt + Unpin>(
     socket: &mut T,
     header: &[u8; 12],
@@ -219,7 +266,7 @@ async fn packet<T: AsyncReadExt + Unpin>(
     stream.send(data.into()).map_err(io::Error::other)
 }
 
-async fn video_packets(mut socket: TcpStream, stream: &Stream) -> io::Result<()> {
+async fn video_packets(mut socket: UnixStream, stream: &Stream) -> io::Result<()> {
     if socket.read_u32().await? != u32::from_be_bytes(*b"h264") {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -244,7 +291,7 @@ async fn video_packets(mut socket: TcpStream, stream: &Stream) -> io::Result<()>
     }
 }
 
-async fn audio_packets(mut socket: TcpStream, stream: &Stream) -> io::Result<()> {
+async fn audio_packets(mut socket: UnixStream, stream: &Stream) -> io::Result<()> {
     if socket.read_u32().await? != u32::from_be_bytes(*b"\0raw") {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -365,6 +412,63 @@ pub fn independent_tab_resync(state: State<'_, Desktop>, id: String) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn private_tunnel_rejects_non_adb_peers() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_dir().unwrap();
+        assert_eq!(
+            dir.path().metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let path = dir.path().join("stream");
+        let listener = UnixListener::bind(&path).unwrap();
+        let _client = UnixStream::connect(&path).await.unwrap();
+        let Err(error) = accept_streams(&listener, false, pinned_adb_peer).await else {
+            panic!("non-ADB peer was accepted");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn tunnel_checks_every_stream_before_returning_control() {
+        use tokio::process::Command;
+        let dir = private_dir().unwrap();
+        let path = dir.path().join("stream");
+        let listener = UnixListener::bind(&path).unwrap();
+        let pid = std::process::id() as i32;
+        let _video = UnixStream::connect(&path).await.unwrap();
+        let _audio = UnixStream::connect(&path).await.unwrap();
+        let _control = UnixStream::connect(&path).await.unwrap();
+        assert!(
+            accept_streams(&listener, true, |peer| peer.pid() == Some(pid))
+                .await
+                .is_ok()
+        );
+
+        let _video = UnixStream::connect(&path).await.unwrap();
+        let _audio = UnixStream::connect(&path).await.unwrap();
+        let _other_process = Command::new("/usr/bin/nc")
+            .arg("-U")
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let Err(error) = timeout(
+            STARTUP,
+            accept_streams(&listener, true, |peer| peer.pid() == Some(pid)),
+        )
+        .await
+        .unwrap() else {
+            panic!("control stream from a different process was accepted");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
     #[test]
     fn resync_is_rate_limited() {
         let (close, _) = oneshot::channel();

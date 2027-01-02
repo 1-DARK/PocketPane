@@ -156,10 +156,10 @@ export default function Independent({ onExit, usbSession, setUsbSession }: {
         let stopped = false;
         const viewer = createViewer(audio, message => {
           setTabStatus(previous => ({ ...previous, [id]: message }));
-        }, () => {
+        }, message => {
           stopped = true;
           void close(id).catch(() => {});
-          setError(`Couldn’t keep ${apps[id]} open here. Try “Open in separate windows”.`);
+          setError(message || `Couldn’t keep ${apps[id]} open here. Try “Open in separate windows”.`);
         }, () => { void invoke('independent_tab_resync', { id }).catch(() => {}); });
         viewers.current.set(id, viewer);
         setTabStatus(previous => ({ ...previous, [id]: 'Connecting to Android display…' }));

@@ -5,7 +5,10 @@ pub mod tools;
 pub mod viewer;
 
 use serde::Serialize;
-use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, process::Stdio,
+    sync::Mutex, time::Duration,
+};
 use tauri::{AppHandle, State};
 use tokio::{
     process::{Child, Command},
@@ -30,11 +33,17 @@ struct Session {
     grant: Option<u64>,
     phone: Option<Phone>,
     apps: BTreeMap<String, String>,
-    windows: BTreeMap<String, Child>,
+    windows: BTreeMap<String, Window>,
     tabs: BTreeMap<String, viewer::Tab>,
     external_audio: Option<String>,
     error: Option<String>,
 }
+struct Window {
+    child: Child,
+    // Keep the transport adapter available throughout scrcpy's lifetime.
+    _adapter: tempfile::TempDir,
+}
+
 #[derive(Default)]
 pub struct Desktop(Mutex<Session>);
 
@@ -78,6 +87,28 @@ fn tool(dir: &Path, name: &str) -> Command {
         .env_remove("ANDROID_ADB_SERVER_PORT")
         .env("ADB_MDNS_AUTO_CONNECT", "0");
     cmd
+}
+
+fn private_dir() -> std::io::Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix("pocketpane-usb-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        // macOS Unix socket paths are limited to 103 bytes.
+        .tempdir_in("/tmp")
+}
+
+fn scrcpy_for_phone(dir: &Path, phone: &Phone) -> Result<(Command, tempfile::TempDir), String> {
+    let error = "Could not prepare the USB transport adapter.";
+    let adapter = private_dir().map_err(|_| error)?;
+    let executable = adapter.path().join("adb");
+    fs::write(&executable, include_bytes!("independent/adb-transport.sh")).map_err(|_| error)?;
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).map_err(|_| error)?;
+    let mut cmd = tool(dir, "scrcpy");
+    cmd.env("ADB", executable)
+        .env("POCKETPANE_ADB", dir.join("adb"))
+        .env("POCKETPANE_SERIAL", &phone.serial)
+        .env("POCKETPANE_TRANSPORT", &phone.transport);
+    Ok((cmd, adapter))
 }
 
 async fn run(mut cmd: Command) -> Result<String, String> {
@@ -270,7 +301,7 @@ pub async fn independent_apps(
         .find(|p| p.authorized(&serial, &transport))
         .ok_or("That connection is no longer authorized. Refresh devices and select it again.")?;
     state.0.lock().unwrap().check(grant)?;
-    let mut scrcpy = tool(&dir, "scrcpy");
+    let (mut scrcpy, _adapter) = scrcpy_for_phone(&dir, &phone)?;
     scrcpy.arg(format!("--serial={serial}")).arg("--list-apps");
     let apps = parse_apps(&run(scrcpy).await?);
     if apps.is_empty() {
@@ -343,7 +374,8 @@ pub async fn independent_launch(
         .ok_or("Choose an app from this phone’s list.")?;
     s.can_open(&id)?;
     let audio = audio && !s.has_audio();
-    let window = tool(&dir, "scrcpy")
+    let (mut cmd, adapter) = scrcpy_for_phone(&dir, phone)?;
+    let child = cmd
         .args(launch_args(phone, &id, label, audio))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -352,7 +384,13 @@ pub async fn independent_launch(
     if audio {
         s.external_audio = Some(id.clone());
     }
-    s.windows.insert(id, window);
+    s.windows.insert(
+        id,
+        Window {
+            child,
+            _adapter: adapter,
+        },
+    );
     Ok(())
 }
 
@@ -366,7 +404,7 @@ pub struct WindowStatus {
 pub fn independent_windows(state: State<'_, Desktop>) -> WindowStatus {
     let mut s = state.0.lock().unwrap();
     let mut failed = false;
-    s.windows.retain(|_, child| match child.try_wait() {
+    s.windows.retain(|_, window| match window.child.try_wait() {
         Ok(None) => true,
         Ok(Some(status)) if status.success() => false,
         _ => {
@@ -406,6 +444,76 @@ pub fn independent_close(state: State<'_, Desktop>, id: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn scrcpy_adapter_scopes_listing_and_device_commands() {
+        let dir = private_dir().unwrap();
+        let adb = dir.path().join("adb");
+        fs::write(&adb, r#"#!/bin/sh
+case "$*" in
+    'start-server') exit 0 ;;
+    'devices -l') printf 'List of devices attached\nphone device usb:1 transport_id:9\nphone device usb:2 transport_id:12\nphone device usb:3 transport_id:120\nother device transport_id:12\n' ;;
+    '-t 12 get-serialno') printf '%s\n' "${TEST_SERIAL-phone}" ;;
+    '-t 12 push server.jar /data/local/tmp/server.jar'|'-t 12 shell getprop ro.build.version.sdk'|'-t 12 reverse --remove localabstract:scrcpy_01'|'-t 12 forward --remove tcp:1234') printf '%s\n' "$*" ;;
+    *) exit 20 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&adb, fs::Permissions::from_mode(0o700)).unwrap();
+        let phone = Phone {
+            serial: "phone".into(),
+            transport: "12".into(),
+            model: "Test".into(),
+            status: "device".into(),
+        };
+        let (scrcpy, _adapter) = scrcpy_for_phone(dir.path(), &phone).unwrap();
+        let env = scrcpy
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
+            .collect::<BTreeMap<_, _>>();
+        let call = |args: &[&str], actual_serial: Option<&str>| {
+            let mut cmd = Command::new(&env[std::ffi::OsStr::new("ADB")]);
+            cmd.env_clear().envs(&env).args(args);
+            if let Some(serial) = actual_serial {
+                cmd.env("TEST_SERIAL", serial);
+            }
+            cmd.output()
+        };
+        let listing = call(&["devices", "-l"], None).await.unwrap();
+        assert!(listing.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&listing.stdout),
+            "List of devices attached\nphone device usb:2 transport_id:12\n"
+        );
+        for args in [
+            ["push", "server.jar", "/data/local/tmp/server.jar"],
+            ["shell", "getprop", "ro.build.version.sdk"],
+            ["reverse", "--remove", "localabstract:scrcpy_01"],
+            ["forward", "--remove", "tcp:1234"],
+        ] {
+            let output = call(&[&["-s", "phone"][..], &args].concat(), None)
+                .await
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                format!("-t 12 {}", args.join(" "))
+            );
+        }
+        for (args, serial) in [
+            (&["-s", "other", "shell"][..], None),
+            (
+                &["-s", "phone", "shell", "getprop", "ro.build.version.sdk"][..],
+                Some("other"),
+            ),
+            (&["-d", "shell"][..], None),
+            (&["-s", "phone", "tcpip", "5555"][..], None),
+        ] {
+            let output = call(args, serial).await.unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+        }
+    }
     #[test]
     fn consent_expires_on_exit_or_transport_change() {
         let desktop = Desktop::default();

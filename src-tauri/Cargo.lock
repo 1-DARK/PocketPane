@@ -2532,11 +2532,12 @@ dependencies = [
 
 [[package]]
 name = "pocketpane"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "if-addrs",
+ "libc",
  "mdns-sd",
  "minisign-verify",
  "qrcode",
