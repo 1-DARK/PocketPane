@@ -2,6 +2,7 @@
 //! provide internet at the same time, but is never used as an ADB transport.
 pub mod icons;
 pub mod tools;
+pub mod viewer;
 
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Mutex, time::Duration};
@@ -30,6 +31,8 @@ struct Session {
     phone: Option<Phone>,
     apps: BTreeMap<String, String>,
     windows: BTreeMap<String, Child>,
+    tabs: BTreeMap<String, viewer::Tab>,
+    external_audio: Option<String>,
     error: Option<String>,
 }
 #[derive(Default)]
@@ -176,6 +179,18 @@ pub async fn independent_devices(
 }
 
 impl Session {
+    fn has_audio(&self) -> bool {
+        self.external_audio.is_some() || self.tabs.values().any(|tab| tab.audio)
+    }
+    fn can_open(&self, id: &str) -> Result<(), String> {
+        if self.windows.contains_key(id) || self.tabs.contains_key(id) {
+            return Err("This app already has a window or tab.".into());
+        }
+        if self.windows.len() + self.tabs.len() >= 3 {
+            return Err("Close an app first. Up to three displays can be requested.".into());
+        }
+        Ok(())
+    }
     fn check(&self, grant: u64) -> Result<(), String> {
         if self.grant == Some(grant) {
             Ok(())
@@ -273,7 +288,7 @@ pub async fn independent_apps(
     }
     let mut session = state.0.lock().unwrap();
     session.check(grant)?;
-    if !session.windows.is_empty() {
+    if !session.windows.is_empty() || !session.tabs.is_empty() {
         return Err("Close the independent app windows before refreshing.".into());
     }
     session.phone = Some(phone);
@@ -326,18 +341,17 @@ pub async fn independent_launch(
         .apps
         .get(&id)
         .ok_or("Choose an app from this phone’s list.")?;
-    if s.windows.contains_key(&id) {
-        return Err("This app already has a window.".into());
-    }
-    if s.windows.len() >= 3 {
-        return Err("Close a window first. Up to three displays can be requested.".into());
-    }
+    s.can_open(&id)?;
+    let audio = audio && !s.has_audio();
     let window = tool(&dir, "scrcpy")
         .args(launch_args(phone, &id, label, audio))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Could not open scrcpy.")?;
+    if audio {
+        s.external_audio = Some(id.clone());
+    }
     s.windows.insert(id, window);
     Ok(())
 }
@@ -360,11 +374,17 @@ pub fn independent_windows(state: State<'_, Desktop>) -> WindowStatus {
             false
         }
     });
+    if s.external_audio
+        .as_ref()
+        .is_some_and(|id| !s.windows.contains_key(id))
+    {
+        s.external_audio = None;
+    }
     if failed {
         s.error = Some("The app window ended unexpectedly. Check the phone connection or try a single app. Some devices and apps restrict secondary displays.".into());
     }
     WindowStatus {
-        open: s.windows.keys().cloned().collect(),
+        open: s.windows.keys().chain(s.tabs.keys()).cloned().collect(),
         error: s.error.take(),
     }
 }
@@ -372,7 +392,12 @@ pub fn independent_windows(state: State<'_, Desktop>) -> WindowStatus {
 #[tauri::command]
 pub fn independent_close(state: State<'_, Desktop>, id: Option<String>) {
     if let Some(id) = id {
-        state.0.lock().unwrap().windows.remove(&id);
+        let mut s = state.0.lock().unwrap();
+        s.windows.remove(&id);
+        s.tabs.remove(&id);
+        if s.external_audio.as_ref() == Some(&id) {
+            s.external_audio = None;
+        }
     } else {
         state.close();
     }
@@ -395,6 +420,26 @@ mod tests {
         s.phone = usb_phones("R58 device usb:1-1 transport_id:1", None).pop();
         s.reconcile(&[]);
         assert!(s.check(12).is_err());
+    }
+    #[test]
+    fn independent_session_shares_the_three_app_limit() {
+        let mut s = Session::default();
+        let (input, _) = tokio::sync::mpsc::channel(1);
+        let (close, _) = tokio::sync::oneshot::channel();
+        s.tabs.insert(
+            "com.first".into(),
+            viewer::Tab::test_tab(true, close, input),
+        );
+        assert!(s.has_audio());
+        assert!(s.can_open("com.first").is_err());
+        for id in ["com.second", "com.third"] {
+            assert!(s.can_open(id).is_ok());
+            let (input, _) = tokio::sync::mpsc::channel(1);
+            let (close, _) = tokio::sync::oneshot::channel();
+            s.tabs
+                .insert(id.into(), viewer::Tab::test_tab(false, close, input));
+        }
+        assert!(s.can_open("com.fourth").is_err());
     }
     #[test]
     fn requires_authorized_usb_transport() {
@@ -441,6 +486,7 @@ mod tests {
         );
         assert!(args.contains(&"--start-app=com.whatsapp".into()));
         assert!(args.iter().any(|arg| arg.starts_with("--new-display=")));
+        assert!(!args.iter().any(|arg| arg == "--keyboard=disabled"));
         assert!(!args
             .iter()
             .any(|arg| arg.contains("force-stop") || arg.contains("--no-vd-destroy-content")));

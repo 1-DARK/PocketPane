@@ -23,6 +23,8 @@ fn main() {
             independent::independent_apps,
             independent::icons::independent_icons,
             independent::independent_launch,
+            independent::viewer::independent_embed,
+            independent::viewer::independent_tab_input,
             independent::independent_windows,
             independent::independent_close,
             updates::check_update,

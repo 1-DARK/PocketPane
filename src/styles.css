@@ -137,3 +137,17 @@ h1 { font-size: clamp(28px, 4.4vw, 38px); letter-spacing: -.045em; line-height: 
 .audio-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
 .audio-toggle small { flex-basis: 100%; padding-left: 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .audio-toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
+
+
+.viewer-layout { display:grid; grid-template-columns:minmax(215px, .85fr) minmax(245px, 1.5fr); gap:14px; }
+.viewer-launcher { display:grid; align-content:start; min-width:0; gap:12px; }
+.viewer-launcher .independent-list { grid-template-columns:repeat(auto-fill,minmax(80px,1fr)); }
+.viewer-pane { min-width:0; min-height:400px; padding:8px; background:var(--canvas); border:1px solid var(--border); border-radius:12px; }
+.viewer-tabs { display:flex; gap:5px; overflow-x:auto; margin-bottom:8px; }
+.viewer-tabs > div { display:flex; padding:2px; border-radius:9px; }
+.viewer-tabs > .active { background:var(--tint); }
+.viewer-tabs .button { padding:6px 8px; border:0; background:transparent; }
+.viewer-tab-panel { text-align:center; }
+.viewer-placeholder { display:grid; justify-items:center; align-content:center; gap:12px; min-height:380px; color:var(--muted); text-align:center; }
+.app-display { display:block; width:auto; height:auto; max-width:100%; max-height:max(320px,calc(100vh - 270px)); margin:0 auto; background:#080a10; border-radius:8px; touch-action:none; overscroll-behavior:contain; outline-offset:2px; }
+@media (max-width:660px) { .viewer-layout { grid-template-columns:1fr; } .viewer-launcher .independent-list { max-height:200px; } }

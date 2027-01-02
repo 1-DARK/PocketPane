@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import { Cable, LayoutGrid, MonitorSmartphone, RefreshCw, Search, Smartphone, X } from 'lucide-react';
+import { Cable, ExternalLink, LayoutGrid, MonitorSmartphone, RefreshCw, Search, Smartphone, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+
+import EmbeddedViewer, { createViewer, supportsViewer, type Viewer } from './EmbeddedViewer';
 
 interface Phone { serial: string; transport: string; model: string; status: 'device' | 'unauthorized' | 'offline' }
 interface Windows { open: string[]; error: string | null }
@@ -17,6 +19,12 @@ export default function Independent({ onExit }: { onExit: () => void }) {
   const [icons, setIcons] = useState<Record<string, string> | null>(null);
   const [audio, setAudio] = useState(true);
   const [open, setOpen] = useState<string[]>([]);
+  const [tabs, setTabs] = useState<string[]>([]);
+  const [active, setActive] = useState('');
+  const [tabStatus, setTabStatus] = useState<Record<string, string>>({});
+  const [external, setExternal] = useState(false);
+  const viewers = useRef(new Map<string, Viewer>());
+  const embedAvailable = supportsViewer();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
@@ -45,7 +53,14 @@ export default function Independent({ onExit }: { onExit: () => void }) {
     try { await refresh(); }
     catch (err) { await close(null); throw err; }
   }
-  useEffect(() => { void run('Checking tools…', () => setup(false)); }, []);
+  useEffect(() => {
+    void run('Checking tools…', () => setup(false));
+    const live = viewers.current;
+    return () => { live.forEach(v => v.dispose()); live.clear(); };
+  }, []);
+  useEffect(() => {
+    if (!tabs.includes(active)) setActive(tabs.at(-1) || '');
+  }, [tabs, active]);
   useEffect(() => {
     if (!phone) return;
     function find(event: KeyboardEvent) {
@@ -95,6 +110,7 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         if (stopped) return;
         setPhones(devices);
         if (phone && !devices.some(d => d.status === 'device' && d.transport === phone.transport && d.serial === phone.serial)) {
+          clearTabs();
           setUsbSession(false); setPhone(null); setPhones([]); setOpen([]); setApps({});
           setError('USB disconnected. Start another session to reconnect.');
         }
@@ -114,16 +130,45 @@ export default function Independent({ onExit }: { onExit: () => void }) {
     setApps(result); setPhone(device); setQuery(''); setIndex(0);
   }
   function launch(id: string) {
-    if (!phone || busy || open.includes(id)) return;
+    if (!phone || busy) return;
+    if (tabs.includes(id)) { setActive(id); return; }
+    if (open.includes(id)) return;
     void run(`Opening ${apps[id]}…`, async () => {
-      await invoke('independent_launch', { id, transport: phone.transport, audio });
+      if (external || !embedAvailable) {
+        await invoke('independent_launch', { id, transport: phone.transport, audio });
+      } else {
+        let stopped = false;
+        const viewer = createViewer(audio, message => {
+          setTabStatus(previous => ({ ...previous, [id]: message }));
+        }, () => {
+          stopped = true;
+          void close(id).catch(() => {});
+          setError(`Couldn’t keep ${apps[id]} open here. Try “Open in separate windows”.`);
+        });
+        viewers.current.set(id, viewer);
+        setTabStatus(previous => ({ ...previous, [id]: 'Connecting to Android display…' }));
+        try {
+          await invoke('independent_embed', { id, transport: phone.transport, audio, stream: viewer.stream });
+        } catch (err) { viewer.dispose(); viewers.current.delete(id); throw err; }
+        if (stopped) return;
+        setTabs(previous => [...previous, id]); setActive(id);
+      }
       setOpen(previous => [...previous, id]);
     });
   }
   async function close(id: string | null) {
     await invoke('independent_close', { id });
-    if (id) setOpen(previous => previous.filter(item => item !== id));
-    else { setUsbSession(false); setPhones([]); setOpen([]); setApps({}); setPhone(null); }
+    if (id) {
+      viewers.current.get(id)?.dispose(); viewers.current.delete(id);
+      setTabs(previous => previous.filter(item => item !== id));
+      setOpen(previous => previous.filter(item => item !== id));
+    } else {
+      clearTabs(); setUsbSession(false); setPhones([]); setOpen([]); setApps({}); setPhone(null);
+    }
+  }
+  function clearTabs() {
+    viewers.current.forEach(viewer => viewer.dispose()); viewers.current.clear();
+    setTabs([]); setActive(''); setTabStatus({});
   }
 
   return <section className="independent">
@@ -181,8 +226,11 @@ export default function Independent({ onExit }: { onExit: () => void }) {
         <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Refreshing…', () => load(phone))}>Refresh apps</button>
         <button className="button" disabled={!!busy || !!open.length} onClick={() => run('Ending USB session…', () => close(null))}>Switch phone</button>
       </div>
-      {open.length > 0 && <div className="step-buttons">{open.map(id => <button key={id} className="button" disabled={!!busy} onClick={() => run('Closing…', () => close(id))}><X size={15} />Close {apps[id]}</button>)}</div>}
-      <label className="audio-toggle"><input type="checkbox" checked={audio} disabled={!!open.length} onChange={e => setAudio(e.target.checked)} />Play app audio on this Mac <small>Android 13+. Some apps block audio capture and keep playing on the phone. Applies to windows opened next.</small></label>
+      {open.some(id => !tabs.includes(id)) && <div className="step-buttons">{open.filter(id => !tabs.includes(id)).map(id => <button key={id} className="button" disabled={!!busy} onClick={() => run('Closing…', () => close(id))}><X size={15} />Close {apps[id]}</button>)}</div>}
+      <div className="viewer-layout"><aside className="viewer-launcher" aria-label="App launcher">
+      <label className="audio-toggle"><input type="checkbox" checked={audio} disabled={!!open.length} onChange={e => setAudio(e.target.checked)} />Play app audio on this Mac <small>Android 13+. One phone audio stream at a time. Some apps block capture.</small></label>
+      {embedAvailable ? <label className="audio-toggle"><input type="checkbox" checked={external} onChange={e => setExternal(e.target.checked)} /><ExternalLink size={14} />Open in separate windows</label>
+        : <p>Embedded video is unavailable on this Mac. Apps open in separate windows.</p>}
       <label className="search"><Search size={16} /><input autoFocus ref={search} aria-label="Search independent apps" placeholder="Search apps — try WhatsApp  ⌘F" value={query}
         onChange={e => { setQuery(e.target.value); setIndex(0); }} onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;
@@ -197,14 +245,28 @@ export default function Independent({ onExit }: { onExit: () => void }) {
           }
         }} /></label>
       <div className="independent-list" ref={list}>{results.map(([id, label], i) =>
-        <button key={id} title={label} disabled={!!busy || open.includes(id)} className={index === i ? 'chosen' : ''} onClick={() => launch(id)}>
+        <button key={id} title={label} disabled={!!busy || (open.includes(id) && !tabs.includes(id))} className={index === i || id === active ? 'chosen' : ''} onClick={() => launch(id)}>
           {icons?.[id] ? <img src={`data:image/png;base64,${icons[id]}`} alt="" width={44} height={44} />
             : <span className="tile" aria-hidden="true"><LayoutGrid size={24} /></span>}
           <span className="app-label">{label}</span>
         </button>)}</div>
       {icons && !Object.keys(icons).length && <p role="status">Phone icons unavailable. You can still open apps or try Refresh apps.</p>}
       {!results.length && <p>No matching apps.</p>}
+      </aside><section className="viewer-pane" aria-label="Open Android apps">
+        {tabs.length ? <div className="viewer-tabs" aria-label="Switch Android apps">{tabs.map(id => <div key={id} className={id === active ? 'active' : ''}>
+          <button className="button" aria-pressed={id === active} onClick={() => setActive(id)}>{apps[id]}</button>
+          <button className="button" aria-label={`Close ${apps[id]}`} onClick={() => run('Closing…', () => close(id))}><X size={14} /></button>
+        </div>)}</div> : <div className="viewer-placeholder"><MonitorSmartphone size={30} /><p>Choose an app to open it here.</p></div>}
+        {tabs.map(id => {
+          const viewer = viewers.current.get(id);
+          return viewer && <div key={id} className="viewer-tab-panel" hidden={id !== active}>
+            {tabStatus[id] && <p role="status">{tabStatus[id]}</p>}
+            <EmbeddedViewer id={id} label={apps[id]} viewer={viewer} />
+          </div>;
+        })}
+      </section></div>
     </div>}
+    <p className="explain">Click a text field in the app and type with your Mac keyboard. Some phones may still show their software keyboard.</p>
     <p className="explain">Apps run on your phone. Some may reopen there or block a second display. Closing a window can end its Android task.</p>
     {usbSession && <p className="explain"><strong>Only authorize a Mac you trust.</strong> Turn off USB debugging when finished. To clear all trusted computers, use Revoke USB debugging authorizations in Developer options.</p>}
   </section>;

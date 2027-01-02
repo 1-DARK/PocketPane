@@ -1,0 +1,362 @@
+//! Embedded viewer for the pinned scrcpy 5.2 server, over an authorized USB transport.
+use super::{devices, package_id, run, tool, tools, Desktop};
+use serde::Deserialize;
+use std::{io, path::Path, process::Stdio, time::Duration};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, State,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+const STARTUP: Duration = Duration::from_secs(15);
+const MAX_PACKET: usize = 2 * 1024 * 1024;
+const SESSION: u64 = 1 << 63;
+const CONFIG: u64 = 1 << 62;
+const KEY: u64 = 1 << 61;
+type Stream = Channel<InvokeResponseBody>;
+
+pub(super) struct Tab {
+    pub audio: bool,
+    _close: oneshot::Sender<()>,
+    input: mpsc::Sender<Vec<u8>>,
+}
+
+#[cfg(test)]
+impl Tab {
+    pub(super) fn test_tab(
+        audio: bool,
+        _close: oneshot::Sender<()>,
+        input: mpsc::Sender<Vec<u8>>,
+    ) -> Self {
+        Self {
+            audio,
+            _close,
+            input,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn independent_embed(
+    app: AppHandle,
+    state: State<'_, Desktop>,
+    id: String,
+    transport: String,
+    audio: bool,
+    stream: Stream,
+) -> Result<(), String> {
+    let grant = state.grant()?;
+    let dir = tools::installed(&app)?;
+    let online = devices(&dir).await?;
+    let mut session = state.0.lock().unwrap();
+    session.check(grant)?;
+    session.reconcile(&online);
+    if !session
+        .phone
+        .as_ref()
+        .is_some_and(|p| p.transport == transport)
+        || !package_id(&id)
+        || !session.apps.contains_key(&id)
+    {
+        return Err("Choose an app from the authorized USB phone.".into());
+    }
+    session.can_open(&id)?;
+    // One phone-wide playback stream, not one copy of the same sound per tab.
+    let audio = audio && !session.has_audio();
+    let (close, mut closed) = oneshot::channel();
+    let (input, commands) = mpsc::channel(64);
+    session.tabs.insert(
+        id.clone(),
+        Tab {
+            audio,
+            _close: close,
+            input,
+        },
+    );
+    tauri::async_runtime::spawn(async move {
+        let suffix = format!("{:08x}", rand::random::<u32>() & 0x7fff_ffff);
+        let socket = format!("localabstract:scrcpy_{suffix}");
+        let remote = format!("/data/local/tmp/pocketpane-view-{suffix}.jar");
+        let result = tokio::select! {
+            _ = &mut closed => None,
+            result = serve(&dir, &transport, &suffix, &socket, &remote, &id, audio, &stream, commands) => Some(result),
+        };
+        if result.is_some() {
+            let _ = stream.send(vec![5].into());
+        }
+        let mut reverse = tool(&dir, "adb");
+        reverse.args(["-t", &transport, "reverse", "--remove", &socket]);
+        let _ = timeout(Duration::from_secs(3), run(reverse)).await;
+        let mut rm = tool(&dir, "adb");
+        rm.args(["-t", &transport, "shell", "rm", "-f", &remote]);
+        let _ = timeout(Duration::from_secs(3), run(rm)).await;
+    });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve(
+    dir: &Path,
+    transport: &str,
+    suffix: &str,
+    socket: &str,
+    remote: &str,
+    id: &str,
+    audio: bool,
+    stream: &Stream,
+    mut commands: mpsc::Receiver<Vec<u8>>,
+) -> Result<(), String> {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|e| e.to_string())?;
+    let port = format!(
+        "tcp:{}",
+        listener.local_addr().map_err(|e| e.to_string())?.port()
+    );
+    let mut adb = tool(dir, "adb");
+    adb.args(["-t", transport, "reverse", "--no-rebind", socket, &port]);
+    run(adb).await?;
+    let mut adb = tool(dir, "adb");
+    adb.args(["-t", transport, "push"])
+        .arg(dir.join("scrcpy-server"))
+        .arg(remote);
+    run(adb).await?;
+    let mut adb = tool(dir, "adb");
+    // Only a numeric transport and a generated hexadecimal suffix enter shell arguments.
+    // Use the platform encoder defaults. On the tested Samsung, forcing a display
+    // IME policy during startup also caused its media encoder process to abort.
+    let mut server = adb.args(["-t", transport, "shell", "-T"])
+        .arg(format!("trap 'rm -f {remote}' EXIT; chmod 400 {remote} && CLASSPATH={remote} app_process / com.genymobile.scrcpy.Server 5.2 scid={suffix} log_level=warn cleanup=false new_display=720x1280/280 power_on=false clipboard_autosync=false send_device_meta=false send_dummy_byte=false audio={audio} audio_codec=raw audio_source=playback"))
+        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let link = async {
+        let (video, _) = listener.accept().await?;
+        let sound = if audio {
+            Some(listener.accept().await?.0)
+        } else {
+            None
+        };
+        let (control, _) = listener.accept().await?;
+        Ok::<_, io::Error>((video, sound, control))
+    };
+    let (video, sound, mut control) = tokio::select! {
+        result = timeout(STARTUP, link) => result.map_err(|_| "Timed out starting Android display")?.map_err(|e| e.to_string())?,
+        _ = server.wait() => return Err("Android display server stopped".into()),
+    };
+    drop(listener);
+    let mut start = vec![16, id.len() as u8];
+    start.extend(id.as_bytes());
+    control.write_all(&start).await.map_err(|e| e.to_string())?;
+    let input = async {
+        while let Some(packet) = commands.recv().await {
+            control.write_all(&packet).await?;
+        }
+        Ok(())
+    };
+    let output = async {
+        if let Some(sound) = sound {
+            if audio_packets(sound, stream).await.is_err() {
+                let _ = stream.send(vec![6].into());
+            }
+        }
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        result = video_packets(video, stream) => result.map_err(|e| e.to_string()),
+        result = input => result.map_err(|e: io::Error| e.to_string()),
+        _ = output => Ok(()),
+        _ = server.wait() => Err("Android display server stopped".into()),
+    }
+}
+
+async fn packet<T: AsyncReadExt + Unpin>(
+    socket: &mut T,
+    header: &[u8; 12],
+    kind: u8,
+    stream: &Stream,
+) -> io::Result<()> {
+    let len = u32::from_be_bytes(header[8..12].try_into().unwrap()) as usize;
+    if len == 0 || len > MAX_PACKET {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut data = vec![0; 9 + len];
+    data[0] = kind;
+    data[1..9].copy_from_slice(&header[..8]);
+    socket.read_exact(&mut data[9..]).await?;
+    stream.send(data.into()).map_err(io::Error::other)
+}
+
+async fn video_packets(mut socket: TcpStream, stream: &Stream) -> io::Result<()> {
+    if socket.read_u32().await? != u32::from_be_bytes(*b"h264") {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    loop {
+        let mut header = [0; 12];
+        socket.read_exact(&mut header).await?;
+        let flags = u64::from_be_bytes(header[..8].try_into().unwrap());
+        if flags & SESSION != 0 {
+            let mut data = vec![0];
+            data.extend(&header[4..12]);
+            stream.send(data.into()).map_err(io::Error::other)?;
+        } else {
+            let kind = if flags & CONFIG != 0 {
+                1
+            } else if flags & KEY != 0 {
+                2
+            } else {
+                3
+            };
+            packet(&mut socket, &header, kind, stream).await?;
+        }
+    }
+}
+
+async fn audio_packets(mut socket: TcpStream, stream: &Stream) -> io::Result<()> {
+    if socket.read_u32().await? != u32::from_be_bytes(*b"\0raw") {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    loop {
+        let mut header = [0; 12];
+        socket.read_exact(&mut header).await?;
+        packet(&mut socket, &header, 4, stream).await?;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Input {
+    Text {
+        text: String,
+    },
+    Key {
+        code: u32,
+    },
+    Touch {
+        action: u8,
+        x: u16,
+        y: u16,
+        width: u16,
+        height: u16,
+    },
+    Scroll {
+        x: u16,
+        y: u16,
+        width: u16,
+        height: u16,
+        vertical: i16,
+        horizontal: i16,
+    },
+}
+
+impl Input {
+    fn packet(self) -> Option<Vec<u8>> {
+        match self {
+            Input::Text { text }
+                if !text.is_empty() && text.len() <= 300 && !text.chars().any(char::is_control) =>
+            {
+                let mut bytes = vec![1];
+                bytes.extend((text.len() as u32).to_be_bytes());
+                bytes.extend(text.as_bytes());
+                Some(bytes)
+            }
+            Input::Key { code } if matches!(code, 4 | 19..=22 | 61 | 66 | 67 | 112 | 122 | 123) => {
+                let mut bytes = Vec::with_capacity(28);
+                for action in 0..=1 {
+                    bytes.extend([0, action]);
+                    bytes.extend(code.to_be_bytes());
+                    bytes.extend([0; 8]);
+                }
+                Some(bytes)
+            }
+            Input::Touch {
+                action,
+                x,
+                y,
+                width,
+                height,
+            } if action <= 2 && x < width && y < height && width <= 4096 && height <= 4096 => {
+                let mut bytes = vec![2, action];
+                bytes.extend((-2_i64).to_be_bytes()); // virtual finger (not physical mouse)
+                bytes.extend(u32::from(x).to_be_bytes());
+                bytes.extend(u32::from(y).to_be_bytes());
+                bytes.extend(width.to_be_bytes());
+                bytes.extend(height.to_be_bytes());
+                bytes.extend(if action == 1 { 0u16 } else { u16::MAX }.to_be_bytes());
+                bytes.extend([0; 8]);
+                Some(bytes)
+            }
+            Input::Scroll {
+                x,
+                y,
+                width,
+                height,
+                vertical,
+                horizontal,
+            } if x < width && y < height && width <= 4096 && height <= 4096 => {
+                let mut bytes = vec![3];
+                bytes.extend(u32::from(x).to_be_bytes());
+                bytes.extend(u32::from(y).to_be_bytes());
+                bytes.extend(width.to_be_bytes());
+                bytes.extend(height.to_be_bytes());
+                bytes.extend(horizontal.to_be_bytes());
+                bytes.extend(vertical.to_be_bytes());
+                bytes.extend([0; 4]);
+                Some(bytes)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn independent_tab_input(
+    state: State<'_, Desktop>,
+    id: String,
+    input: Input,
+) -> Result<(), String> {
+    let session = state.0.lock().unwrap();
+    let tab = session.tabs.get(&id).ok_or("This tab is closed")?;
+    let packet = input.packet().ok_or("Unsupported input")?;
+    tab.input
+        .try_send(packet)
+        .map_err(|_| "USB tab input unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn control_packets_are_bounded_and_use_virtual_finger() {
+        let data = Input::Touch {
+            action: 0,
+            x: 42,
+            y: 100,
+            width: 720,
+            height: 1280,
+        }
+        .packet()
+        .unwrap();
+        assert_eq!(data.len(), 32);
+        assert_eq!(&data[2..10], &(-2_i64).to_be_bytes());
+        assert!(Input::Touch {
+            action: 3,
+            x: 0,
+            y: 0,
+            width: 720,
+            height: 1280
+        }
+        .packet()
+        .is_none());
+        assert_eq!(Input::Key { code: 66 }.packet().unwrap().len(), 28);
+        assert!(Input::Key { code: 26 }.packet().is_none());
+        assert!(Input::Text {
+            text: "x".repeat(301)
+        }
+        .packet()
+        .is_none());
+    }
+}
