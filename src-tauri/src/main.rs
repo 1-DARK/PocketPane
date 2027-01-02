@@ -14,6 +14,10 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<independent::Desktop>().close();
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    app.state::<hotspot::Connection>().stop_listening().await;
+                });
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -30,7 +34,8 @@ fn main() {
             independent::independent_close,
             updates::check_update,
             updates::install_update,
-            hotspot::listen,
+            hotspot::enable_mirroring,
+            hotspot::disable_mirroring,
             hotspot::pair_phone,
             hotspot::cancel_pairing,
             hotspot::forget_phone,

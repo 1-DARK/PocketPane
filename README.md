@@ -6,12 +6,12 @@ Use Android apps on an Apple Silicon Mac over USB, or mirror your phone over Wi�
 
 ## Download
 
-Latest release: [v0.10.1](https://github.com/1-DARK/PocketPane/releases/tag/v0.10.1)
+Latest release: [v0.10.2](https://github.com/1-DARK/PocketPane/releases/tag/v0.10.2)
 
 | Platform | Download | Setup |
 | --- | --- | --- |
-| Apple Silicon Mac | [Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.10.1/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized. |
-| Android 11+ | [Android APK](https://github.com/1-DARK/PocketPane/releases/download/v0.10.1/PocketPane.apk) | Optional companion for screen mirroring. **If Play Protect warns or blocks installation, stop.** |
+| Apple Silicon Mac | [Mac ZIP](https://github.com/1-DARK/PocketPane/releases/download/v0.10.2/PocketPane-macOS-arm64.zip) | Unzip and move `PocketPane.app` to Applications. The app is ad-hoc signed, not notarized. |
+| Android 11+ | [Android APK](https://github.com/1-DARK/PocketPane/releases/download/v0.10.2/PocketPane.apk) | Optional companion for screen mirroring. **If Play Protect warns or blocks installation, stop.** |
 
 **Updating?** On Mac, use **Check for updates** (under **Settings** in v0.10.0 and later). On Android, use the system installer to update the official APK without uninstalling. The in-app installer in v0.8.0 and earlier rejects the signing key introduced in v0.8.1. Android’s signing history is designed to preserve existing data; an in-place upgrade hasn’t been verified on hardware.
 
@@ -35,10 +35,12 @@ USB debugging grants broad device access. When finished, close the session and t
 Use the optional Android companion to show the phone’s physical screen over Wi‑Fi or a hotspot. Mirroring does not forward audio.
 
 1. Connect both devices to the same private network and open PocketPane on both.
-2. On Mac, choose **Pair new device**. Scan the QR code with PocketPane on Android, then enter the six-digit code shown on the Mac.
+2. On Mac, open **Screen mirroring** and choose **Enable Wi-Fi mirroring**. For a new phone, choose **Pair new device**, scan the QR code with PocketPane on Android, then enter the six-digit code shown on the Mac.
 3. On Mac, choose **Start mirroring**. On the phone, select **Share screen · view only** and approve Android’s screen-sharing prompt.
 
 **Optional control:** Enable **PocketPane controls** from **Set up optional Mac controls** on Android. Choose **Share screen and allow control** when starting a session and verify your identity on the phone. Direct text entry requires Android 13+. Locking the phone or turning off its display ends sharing; reconnecting does not restart it.
+
+Wi-Fi mirroring is off when PocketPane starts. Choose **Turn off mirroring** or leave the Screen mirroring page to close the listener. USB mode does not need the listener.
 
 Pairing uses a one-time code and TLS 1.3 with certificate pinning. Frames are not recorded to disk. To remove a saved pairing, click the trash icon beside the phone on Mac and choose **Forget** on Android.
 
@@ -49,7 +51,7 @@ Pairing uses a one-time code and TLS 1.3 with certificate pinning. Frames are no
 | Phone missing from USB devices | Unlock it, check the authorization prompt, and try a USB data cable. Don’t bypass Android security restrictions. |
 | App display is blank or closes | Try one app at a time. Protected content and apps that don’t support secondary displays may not work. |
 | Embedded tab reports an unverified ADB process | Stop the ADB server started by another Android debugging tool before retrying, or use **Open in separate windows**. PocketPane won’t stop another tool’s ADB server for you. |
-| Phone stays offline for mirroring | Open PocketPane on Android. Confirm both devices are on the same private network and allow Local Network access on macOS if prompted. |
+| Phone stays offline for mirroring | Enable Wi-Fi mirroring on the Mac and open PocketPane on Android. Confirm both devices are on the same private network and allow Local Network access on macOS if prompted. |
 | QR code expired or Mac address changed | Cancel pairing and generate a new QR code. |
 
 ## Build from source

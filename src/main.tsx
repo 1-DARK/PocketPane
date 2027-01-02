@@ -10,6 +10,7 @@ import './styles.css';
 
 interface Device { id: string; name: string; online: boolean }
 interface Status {
+  enabled: boolean;
   devices: Device[];
   pairing: { qr: string | null; otp: string | null; seconds: number } | null;
   active: string | null;
@@ -61,7 +62,7 @@ function Guide() {
       <p>USB debugging grants broad access. Turn it off when finished. You don’t need the Android companion for this mode.</p>
     </section>
     <section className="panel setup-panel"><h2><Wifi />Screen mirroring</h2>
-      <p>Open PocketPane on both devices on the same private Wi-Fi or hotspot. Choose Pair new device and scan the QR code on Android. Enter the six-digit code, then choose Start mirroring on the Mac.</p>
+      <p>Open PocketPane on both devices on the same private Wi-Fi or hotspot. On the Mac, open Screen mirroring and choose Enable Wi-Fi mirroring. Choose Pair new device and scan the QR code on Android. Enter the six-digit code, then choose Start mirroring on the Mac.</p>
       <p>Approve sharing on your phone each time. If Play Protect blocks the companion, don’t bypass the warning.</p>
     </section>
     <section className="panel setup-panel"><h2>Keyboard shortcuts</h2>
@@ -93,7 +94,10 @@ function App() {
   const nav = (key: Page) => {
     const [title, Icon] = pages[key];
     return <button title={title} aria-label={title} aria-current={page === key ? 'page' : undefined} disabled={busy || (key === 'apps' && !isTauri())}
-      onClick={() => setPage(key)}><Icon size={18} /><span>{title}</span>
+      onClick={() => {
+        if (key !== 'mirror' && status?.enabled) void command('disable_mirroring', undefined, key);
+        else setPage(key);
+      }}><Icon size={18} /><span>{title}</span>
       {key === 'settings' && hasUpdate && <i className="update-dot" title="Update available" />}</button>;
   };
 
@@ -113,31 +117,31 @@ function App() {
         else if (next.frame) setFrame('data:image/jpeg;base64,' + next.frame);
         lastFrame = next.frameId;
         setStatus(next);
-        timer = window.setTimeout(refresh, next.active ? 125 : 400);
+        if (next.enabled) timer = window.setTimeout(refresh, next.active ? 125 : 400);
       } catch (e) { if (!stopped) setError(String(e)); }
     }
     setError('');
     if (!isTauri()) setError('Open the PocketPane desktop app to pair your phone.');
-    else invoke('listen').then(refresh)
-      .catch(e => { if (!stopped) setError(String(e)); })
-      .finally(() => { if (!stopped) setBusy(false); });
+    else void refresh().finally(() => { if (!stopped) setBusy(false); });
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [attempt]);
 
-  async function command(action: string, id?: string) {
+  async function command(action: string, id?: string, nextPage?: Page) {
     setBusy(true);
     setError('');
     setForget('');
     try {
       await invoke(action, id ? { id } : {});
-      // Catch up before enabling navigation so a pending invitation or connection
-      // can't replace a USB session started between two status polls.
-      if (action === 'pair_phone' || action === 'connect_phone') retry(n => n + 1);
-      else setBusy(false);
+      // Catch up before allowing another action, including opening the USB workspace.
+      if (nextPage) setPage(nextPage);
+      retry(n => n + 1);
     } catch (e) { setError(String(e)); setBusy(false); }
   }
 
-  const pairingButton = <button className="button primary" disabled={busy || !status} onClick={() => command('pair_phone')}><Plus size={16} />Pair new device</button>;
+  const mirrorActions = status?.enabled
+    ? <div className="step-buttons"><button className="button" disabled={busy} onClick={() => command('disable_mirroring')}>Turn off mirroring</button>
+        <button className="button primary" disabled={busy} onClick={() => command('pair_phone')}><Plus size={16} />Pair new device</button></div>
+    : <button className="button primary" disabled={busy || !status} onClick={() => command('enable_mirroring')}><Wifi size={16} />Enable Wi-Fi mirroring</button>;
   const networkPage = page === 'home' || page === 'mirror';
   const focused = !!active || !!pairing;
   return <div className={focused || usbSession ? 'shell focused' : 'shell'}>
@@ -154,7 +158,7 @@ function App() {
         <button className="button" disabled={busy} onClick={() => command(active ? 'disconnect_phone' : 'cancel_pairing')}><X size={15} />{active ? 'Disconnect' : 'Cancel'}</button>
       </header> : page !== 'apps' && <header className="page-heading"><div><h1>{pages[page][0]}</h1>
         <p>{{home: 'Choose how to use your Android phone on this Mac.', mirror: 'Share your phone screen over Wi-Fi or a personal hotspot.', settings: 'Manage your Mac app preferences.', help: 'Connect your phone and learn the controls.'}[page]}</p></div>
-        {networkPage && pairingButton}</header>}
+        {page === 'mirror' && mirrorActions}</header>}
       {error && (focused || networkPage) && <p className="notice" role="alert">{error} {isTauri() && <button className="button" onClick={() => retry(n => n + 1)}>Retry</button>}</p>}
       {active ? frame ? status?.controlId != null && catalog
         ? <Workspace key={status.controlId} controlId={status.controlId} frame={frame} catalog={catalog} />
@@ -177,8 +181,9 @@ function App() {
               <span className="description">Share your phone screen over Wi-Fi, with optional mouse and keyboard control.</span><span className="tag"><Wifi size={14} />Wi-Fi or hotspot</span></span>
           </button>
         </div> : <section className="panel setup-panel"><h2><QrCode />Connect over Wi-Fi</h2>
-          <ol className="steps"><li>Open PocketPane on Android and connect both devices to the same private network.</li><li>Choose Pair new device, scan the QR code, and enter the six digits shown on this Mac.</li><li>Start mirroring below and approve each session on your phone.</li></ol></section>}
-        <div className="section-title"><h2>Paired phones</h2><span>{online} online</span></div>
+          <ol className="steps"><li>Open PocketPane on Android and connect both devices to the same private network.</li><li>Enable Wi-Fi mirroring on this Mac. For a new phone, choose Pair new device, scan the QR code, and enter the six digits shown on this Mac.</li><li>Start mirroring below and approve each session on your phone.</li></ol>
+          <p>Wi-Fi mirroring is off by default and turns off when you leave this screen.</p></section>}
+        {page === 'mirror' && status?.enabled && <><div className="section-title"><h2>Paired phones</h2><span>{online} online</span></div>
         <section className="panel device-panel">
           {status?.devices.length ? status.devices.map(device => <div className="device" key={device.id}>
             <span className="tile"><Smartphone size={22} /></span>
@@ -188,9 +193,9 @@ function App() {
               <button className="button danger" disabled={busy} onClick={() => command('forget_phone', device.id)}>Confirm forget</button></> : <>
               <button className="button" disabled={!device.online || busy} onClick={() => command('connect_phone', device.id)}>Start mirroring</button>
               <button className="icon-button" title="Forget phone" aria-label={`Forget ${device.name || 'Android'}`} onClick={() => setForget(device.id)}><Trash2 size={16} /></button></>}
-          </div>) : <div className="device"><span className="tile"><Smartphone size={22} /></span><div className="identity"><strong>{status ? 'No paired phones yet' : 'Waiting for local connection'}</strong>
-            <p>{status ? 'Pair a phone for wireless mirroring. USB apps don’t need pairing.' : 'Checking local network access…'}</p></div></div>}
-        </section>
+          </div>) : <div className="device"><span className="tile"><Smartphone size={22} /></span><div className="identity"><strong>No paired phones yet</strong>
+            <p>Pair a phone for wireless mirroring. USB apps don’t need pairing.</p></div></div>}
+        </section></>}
         {status?.message && <p role="status" className="notice">{status.message}</p>}
         {status?.discoveryWarning && <p className="notice">Bonjour unavailable. If the Mac’s address changes, pair again.</p>}
         <p className="privacy"><ShieldCheck size={15} />Local connections only · No cloud relay</p>

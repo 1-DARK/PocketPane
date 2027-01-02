@@ -13,7 +13,8 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpListener,
-    sync::{oneshot, Semaphore},
+    sync::{oneshot, Mutex as AsyncMutex},
+    task::{JoinHandle, JoinSet},
     time::{sleep, timeout},
 };
 
@@ -21,7 +22,24 @@ const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(8);
 type Shared = Arc<Mutex<Session>>;
 #[derive(Default)]
-pub struct Connection(Shared);
+pub struct Connection {
+    session: Shared,
+    listener: AsyncMutex<Option<Listening>>,
+}
+
+struct Listening {
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+impl Listening {
+    async fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = (&mut self.task).await;
+    }
+}
 
 #[derive(Default)]
 struct Session {
@@ -40,7 +58,7 @@ struct Session {
 
 impl Connection {
     pub fn begin_update(&self) -> Result<(), String> {
-        let mut session = self.0.lock().unwrap();
+        let mut session = self.session.lock().unwrap();
         if session.updating || session.active.is_some() || session.invite.is_some() {
             return Err("End pairing or mirroring before updating.".into());
         }
@@ -49,7 +67,15 @@ impl Connection {
     }
 
     pub fn end_update(&self) {
-        self.0.lock().unwrap().updating = false;
+        self.session.lock().unwrap().updating = false;
+    }
+
+    pub async fn stop_listening(&self) {
+        let mut listening = self.listener.lock().await;
+        if let Some(running) = listening.as_mut() {
+            running.stop().await;
+            *listening = None;
+        }
     }
 }
 
@@ -76,53 +102,110 @@ impl Session {
 }
 
 #[tauri::command]
-pub async fn listen(state: tauri::State<'_, Connection>) -> Result<(), String> {
-    let shared = state.0.clone();
-    if !shared.lock().unwrap().pin.is_empty() {
-        return Ok(());
+pub async fn enable_mirroring(state: tauri::State<'_, Connection>) -> Result<(), String> {
+    let mut listening = state.listener.lock().await;
+    if let Some(running) = listening.as_mut() {
+        if running.stop.is_some() {
+            return Ok(());
+        }
+        // A previous disable request may have been cancelled while awaiting shutdown.
+        running.stop().await;
+        *listening = None;
     }
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, pairing::PORT))
-        .await
-        .map_err(|_| "Could not listen on port 47851. Close other PocketPane windows and retry.")?;
     let (tls, pin, devices) = tokio::task::spawn_blocking(pairing::identity)
         .await
         .map_err(|_| "Keychain unavailable.")??;
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, pairing::PORT))
+        .await
+        .map_err(|_| "Could not listen on port 47851. Close other PocketPane windows and retry.")?;
     let discovery = pairing::advertise(&pin).ok();
     {
-        let mut s = shared.lock().unwrap();
+        let mut s = state.session.lock().unwrap();
         s.devices = devices;
         s.pin = pin;
         s.discovery_warning = discovery.is_none();
     }
-    tokio::spawn(async move {
-        let _discovery = discovery;
-        let limit = Arc::new(Semaphore::new(16));
-        loop {
-            let Ok((tcp, peer)) = listener.accept().await else {
-                sleep(Duration::from_secs(1)).await;
-                continue;
-            };
-            if !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private()) {
-                continue;
-            }
-            let Ok(permit) = limit.clone().try_acquire_owned() else {
-                continue;
-            };
-            let (tls, shared) = (tls.clone(), shared.clone());
-            tokio::spawn(async move {
-                let _permit = permit;
-                if let Ok(Ok(mut stream)) = timeout(HANDSHAKE, tls.accept(tcp)).await {
-                    let _ = handle(&mut stream, &shared, pairing::save_devices).await;
-                }
-            });
-        }
-    });
+    *listening = Some(start_listener(
+        listener,
+        tls,
+        discovery,
+        state.session.clone(),
+    ));
     Ok(())
+}
+
+fn start_listener(
+    listener: TcpListener,
+    tls: tokio_rustls::TlsAcceptor,
+    discovery: Option<mdns_sd::ServiceDaemon>,
+    shared: Shared,
+) -> Listening {
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        accept_phones(listener, tls, &shared, stopped).await;
+        if let Some(reply) = discovery.and_then(|daemon| daemon.shutdown().ok()) {
+            let _ = timeout(Duration::from_secs(1), reply.recv_async()).await;
+        }
+        let mut s = shared.lock().unwrap();
+        s.pin.clear();
+        s.invite = None;
+        s.online.clear();
+        s.active = None;
+        s.frame = None;
+        s.controls.clear();
+        s.message = None;
+        s.discovery_warning = false;
+    });
+    Listening {
+        stop: Some(stop),
+        task,
+    }
+}
+
+#[tauri::command]
+pub async fn disable_mirroring(state: tauri::State<'_, Connection>) -> Result<(), String> {
+    state.stop_listening().await;
+    Ok(())
+}
+
+async fn accept_phones(
+    listener: TcpListener,
+    tls: tokio_rustls::TlsAcceptor,
+    shared: &Shared,
+    mut stopped: oneshot::Receiver<()>,
+) {
+    let mut phones = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => break,
+            _ = phones.join_next(), if !phones.is_empty() => (),
+            accepted = listener.accept() => {
+                let Ok((tcp, peer)) = accepted else {
+                    tokio::select! {
+                        _ = &mut stopped => break,
+                        _ = sleep(Duration::from_secs(1)) => continue,
+                    }
+                };
+                if phones.len() >= 16 || !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private()) {
+                    continue;
+                }
+                let (tls, shared) = (tls.clone(), shared.clone());
+                phones.spawn(async move {
+                    if let Ok(Ok(mut stream)) = timeout(HANDSHAKE, tls.accept(tcp)).await {
+                        let _ = handle(&mut stream, &shared, pairing::save_devices).await;
+                    }
+                });
+            }
+        }
+    }
+    drop(listener);
+    phones.shutdown().await;
 }
 
 #[tauri::command]
 pub fn pair_phone(state: tauri::State<'_, Connection>) -> Result<(), String> {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
     if s.pin.is_empty() || s.active.is_some() || s.updating {
         return Err("Not ready to pair.".into());
     }
@@ -133,12 +216,15 @@ pub fn pair_phone(state: tauri::State<'_, Connection>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn cancel_pairing(state: tauri::State<'_, Connection>) {
-    state.0.lock().unwrap().invite = None;
+    state.session.lock().unwrap().invite = None;
 }
 
 #[tauri::command]
 pub fn forget_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(), String> {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
+    if s.pin.is_empty() {
+        return Err("Enable Wi-Fi mirroring to manage paired phones.".into());
+    }
     let mut devices = s.devices.clone();
     devices.remove(&id);
     pairing::save_devices(&devices)?;
@@ -150,7 +236,7 @@ pub fn forget_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(
 
 #[tauri::command]
 pub fn connect_phone(id: String, state: tauri::State<'_, Connection>) -> Result<(), String> {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
     if s.updating {
         return Err("An update is being installed.".into());
     }
@@ -168,7 +254,7 @@ pub fn connect_phone(id: String, state: tauri::State<'_, Connection>) -> Result<
 
 #[tauri::command]
 pub fn disconnect_phone(state: tauri::State<'_, Connection>) {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
     if let Some(id) = s.active.clone() {
         s.disconnect(&id);
     }
@@ -190,6 +276,7 @@ struct Pairing {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStatus {
+    enabled: bool,
     devices: Vec<Device>,
     active: Option<String>,
     pairing: Option<Pairing>,
@@ -208,7 +295,7 @@ pub fn phone_input(
     command: controls::Command,
     state: tauri::State<'_, Connection>,
 ) -> Result<(), String> {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
     if s.active.is_none() || s.frame.is_none() {
         return Err("Wait for screen sharing.".into());
     }
@@ -223,9 +310,10 @@ pub fn session_status(
     last_revision: u32,
     state: tauri::State<'_, Connection>,
 ) -> SessionStatus {
-    let mut s = state.0.lock().unwrap();
+    let mut s = state.session.lock().unwrap();
     s.expire();
     SessionStatus {
+        enabled: !s.pin.is_empty(),
         devices: s
             .devices
             .iter()
@@ -496,6 +584,46 @@ mod tests {
         rand::SystemRandom,
         signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
     };
+
+    #[tokio::test]
+    async fn listener_is_opt_in_and_shutdown_releases_port_and_session() {
+        let connection = Connection::default();
+        assert!(connection.listener.lock().await.is_none());
+        assert!(connection.session.lock().unwrap().pin.is_empty());
+
+        let identity = rcgen::generate_simple_self_signed(vec!["pocketpane.local".into()]).unwrap();
+        let tls = pairing::tls_acceptor(
+            identity.cert.der().to_vec(),
+            identity.signing_key.serialize_der(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        {
+            let mut session = connection.session.lock().unwrap();
+            session.pin = "a".repeat(64);
+            session.devices.insert("phone".into(), "Pixel".into());
+            session.active = Some("phone".into());
+            session.frame = Some("frame".into());
+            session.online.insert("phone".into(), oneshot::channel().0);
+        }
+        *connection.listener.lock().await = Some(start_listener(
+            listener,
+            tls,
+            None,
+            connection.session.clone(),
+        ));
+        assert!(TcpListener::bind(addr).await.is_err());
+
+        connection.stop_listening().await;
+        assert!(connection.listener.lock().await.is_none());
+        assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        assert!(TcpListener::bind(addr).await.is_ok());
+        let session = connection.session.lock().unwrap();
+        assert!(session.pin.is_empty());
+        assert!(session.active.is_none() && session.frame.is_none() && session.online.is_empty());
+        assert_eq!(session.devices["phone"], "Pixel");
+    }
 
     async fn phone(state: Shared, key: &EcdsaKeyPair, token: &[u8]) -> tokio::io::DuplexStream {
         let (mut server, mut client) = tokio::io::duplex(1024);

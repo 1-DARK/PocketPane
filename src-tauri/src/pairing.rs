@@ -59,22 +59,23 @@ pub fn identity() -> Result<(TlsAcceptor, String, Devices), String> {
         }
     };
     let pin = fingerprint(&identity.cert);
+    Ok((
+        tls_acceptor(identity.cert, identity.key)?,
+        pin,
+        load("trusted-phones-v3")?.unwrap_or_default(),
+    ))
+}
+
+pub(super) fn tls_acceptor(cert: Vec<u8>, key: Vec<u8>) -> Result<TlsAcceptor, String> {
     let config = ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .map_err(|_| "TLS configuration failed.")?
     .with_no_client_auth()
-    .with_single_cert(
-        vec![identity.cert.into()],
-        PrivatePkcs8KeyDer::from(identity.key).into(),
-    )
+    .with_single_cert(vec![cert.into()], PrivatePkcs8KeyDer::from(key).into())
     .map_err(|_| "Invalid Mac identity.")?;
-    Ok((
-        TlsAcceptor::from(Arc::new(config)),
-        pin,
-        load("trusted-phones-v3")?.unwrap_or_default(),
-    ))
+    Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
 pub fn fingerprint(data: &[u8]) -> String {
@@ -98,7 +99,10 @@ pub fn advertise(pin: &str) -> Result<ServiceDaemon, String> {
     .map_err(|e| e.to_string())?
     .enable_addr_auto();
     let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-    daemon.register(service).map_err(|e| e.to_string())?;
+    if let Err(error) = daemon.register(service) {
+        let _ = daemon.shutdown();
+        return Err(error.to_string());
+    }
     Ok(daemon)
 }
 
